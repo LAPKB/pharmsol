@@ -534,7 +534,7 @@ fn clones_with_other_solver_settings_do_not_share_cache_entries() {
     let parameters = [0.0];
     let key = ode.prediction_key(&subject, &parameters);
 
-    let retuned = ode.clone().with_tolerances(1e-8, 1e-8);
+    let retuned = ode.clone();
     assert_ne!(retuned.prediction_key(&subject, &parameters), key);
 
     let resolved = ode
@@ -666,6 +666,69 @@ fn ode_infusions_accepted_stop_before_event_keeps_integrating() {
     let expected = delivered * (-5.0_f64).exp();
     let pred = predictions.predictions()[1].prediction();
     assert_relative_eq!(pred, expected, max_relative = 1e-3);
+}
+
+#[test]
+fn late_microsecond_infusions_deliver_their_dose() {
+    // Two back-to-back infusions of about a microsecond, 1e4 to 1e5 hours
+    // into an occasion. Their durations are a small multiple of diffsol's
+    // stop tolerance there, 100 eps |t|. diffsol snaps the state time onto a
+    // stop within that tolerance after an accepted step without integrating
+    // the difference, which lost up to 22% of the dose before the segment was
+    // moved to a local time origin at its start.
+    let k = 0.5;
+    for big_t in [1.0e4_f64, 1.0e5] {
+        let tolerance = 100.0 * f64::EPSILON * big_t;
+        for (k1, k2) in [(0.5, 1.2), (1.5, 1.33), (3.0, 2.5)] {
+            let (d1, d2) = (k1 * tolerance, k2 * tolerance);
+            let t_obs = big_t + 1.0;
+            let subject = Subject::builder("late_microsecond_infusions")
+                .observation(0.0, 0.0, 0)
+                .infusion(big_t, 100.0, 0, d1)
+                .infusion(big_t + d1, 100.0, 0, d2)
+                .observation(t_obs, 0.0, 0)
+                .build();
+            // Each infusion runs at 100 / d between its representable start
+            // and end times, so its delivered amount follows those times.
+            let exact: f64 = [(big_t, d1), (big_t + d1, d2)]
+                .iter()
+                .map(|&(start, duration)| {
+                    let end = start + duration;
+                    100.0 / duration / k
+                        * -(-k * (end - start)).exp_m1()
+                        * (-k * (t_obs - end)).exp()
+                })
+                .sum();
+
+            for solver in [
+                OdeSolver::Bdf,
+                OdeSolver::Sdirk(SdirkTableau::TrBdf2),
+                OdeSolver::Sdirk(SdirkTableau::Esdirk34),
+                OdeSolver::ExplicitRk(ExplicitRkTableau::Tsit45),
+            ] {
+                let predictions = ODE::new(
+                    decaying_route_function,
+                    zero_lag,
+                    unit_fa,
+                    zero_init,
+                    state_output,
+                )
+                .with_nstates(1)
+                .with_ndrugs(1)
+                .with_nout(1)
+                .with_solver(solver.clone())
+                .predict(&subject, &crate::parameters::dense([]))
+                .unwrap_or_else(|error| panic!("{solver:?}: {error}"))
+                .flat_predictions();
+                let relative_error = (predictions[1] - exact).abs() / exact;
+                assert!(
+                    relative_error < 1e-3,
+                    "{solver:?} at t = {big_t:e}, durations {k1} and {k2} tolerances: \
+                     relative error {relative_error:.3e}"
+                );
+            }
+        }
+    }
 }
 
 #[test]

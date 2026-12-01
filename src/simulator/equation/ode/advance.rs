@@ -403,20 +403,30 @@ where
     shift_solver_coordinate::<F, S>(solver, absolute_time, target_time, dy_scratch)
 }
 
-/// Whether diffsol would treat `stop_time` as already reached from
-/// `state_time` with step `step`. This mirrors the roundoff test in diffsol's
-/// `handle_tstop` (BDF and Runge-Kutta): `|t - tstop| <= 100 ε (|t| + |h|)`.
+/// Largest fraction of a segment that diffsol's stop snapping may relabel
+/// before the segment is first moved to a local time origin at its start.
+const MAX_STOP_SNAP_FRACTION_OF_SEGMENT: f64 = 1e-9;
+
+/// Whether diffsol's stop tolerance from `state_time` with step `step` is
+/// large enough, against the gap to `stop_time`, to skip material dynamics.
 ///
-/// Since diffsol 0.19, `set_stop_time` answers such a stop by snapping the
-/// state time onto it, which would relabel model time across the gap and skip
-/// any dynamics in it (for example a whole ULP-short infusion at a large
-/// time). The caller treats the stop as `StopTimeAtCurrentTime` instead,
-/// leaving the state untouched, so the gap is rebased and integrated. The
-/// rebase leaves local `t = 0` and `h <= gap`, so the rebased stop lies
-/// outside this tolerance.
-fn diffsol_would_snap_stop(state_time: f64, step: f64, stop_time: f64) -> bool {
+/// diffsol's `handle_tstop` (BDF and Runge-Kutta) treats a stop within
+/// `100 ε (|t| + |h|)` of the state time as reached. Since diffsol 0.19 it
+/// then snaps the state time onto the stop, both in `set_stop_time` and after
+/// an accepted step, without integrating the difference. In local time far
+/// from the origin this tolerance can be a large part of a short segment: a
+/// whole ULP-short infusion could be skipped, or part of a microsecond-long
+/// infusion lost.
+///
+/// When the tolerance reaches [`MAX_STOP_SNAP_FRACTION_OF_SEGMENT`] of the
+/// gap, the caller treats the stop as `StopTimeAtCurrentTime`, leaving the
+/// state untouched, so the segment is rebased and integrated from local
+/// `t = 0`. The rebase also leaves `h <= gap`, so the tolerance falls to about
+/// `100 ε` times the gap, far below that fraction, and no snap in the segment
+/// can relabel more than that.
+fn stop_snap_could_skip_dynamics(state_time: f64, step: f64, stop_time: f64) -> bool {
     let troundoff = 100.0 * f64::EPSILON * (state_time.abs() + step.abs());
-    (stop_time - state_time).abs() <= troundoff
+    troundoff >= MAX_STOP_SNAP_FRACTION_OF_SEGMENT * (stop_time - state_time).abs()
 }
 
 fn ensure_no_material_infusion_is_skipped<'a, F, S>(
@@ -548,6 +558,13 @@ enum ReachedStop {
 /// relabeled. It is rebased once at its accepted absolute time so the complete
 /// residual interval can be integrated. A state past the stop is instead
 /// interpolated with diffsol's `state_mut_back` contract.
+///
+/// Since diffsol 0.19, `handle_tstop` snaps the state time onto the stop
+/// before reporting `TstopReached`, so the state arrives here at the stop
+/// exactly. The relabel this hides is kept below
+/// [`MAX_STOP_SNAP_FRACTION_OF_SEGMENT`] of the segment by
+/// [`stop_snap_could_skip_dynamics`]. The rebase and interpolation paths remain
+/// for any state that still arrives short of or past the stop.
 #[allow(clippy::too_many_arguments)]
 fn normalize_reached_stop<'a, F, S>(
     solver: &mut S,
@@ -800,7 +817,7 @@ where
                     )));
                 }
                 let set_stop_result =
-                    if diffsol_would_snap_stop(state_time, solver.state().h, stop_time) {
+                    if stop_snap_could_skip_dynamics(state_time, solver.state().h, stop_time) {
                         Err(diffsol::error::DiffsolError::OdeSolverError(
                             OdeSolverError::StopTimeAtCurrentTime,
                         ))
