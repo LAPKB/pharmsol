@@ -39,13 +39,6 @@ const ATOL: f64 = 1e-4;
 /// Headroom above diffsol's hard minimum after a close stop, allowing the
 /// controller to shrink a restarted step before reaching that floor again.
 const MINIMUM_TIMESTEP_HEADROOM: f64 = 4.0;
-/// Default dimensionless TSIT45 accepted-step limit for one exact smooth
-/// segment. This is a progress-check window, not model time, tolerance, or
-/// wall-clock work.
-pub(crate) const DEFAULT_TSIT45_MAX_ACCEPTED_STEPS_PER_SEGMENT: usize = 500_000;
-/// Minimum dimensionless fraction of the original exact segment gap that an
-/// accepted-step window must cover before the same segment may continue.
-const MIN_TSIT45_PROGRESS_FRACTION_PER_WINDOW: f64 = 1e-4;
 /// Default limit on accepted solver steps for one subject occasion, for every
 /// solver; override it with [`ODE::with_max_steps`]. At the default
 /// tolerances, ten years of daily dosing takes at most about 310k steps; at
@@ -69,34 +62,6 @@ pub const DEFAULT_MAX_STEPS_PER_OCCASION: usize = 10_000_000;
 /// in practice the step-size floor ends a hopeless step before this count
 /// does, and [`DEFAULT_MAX_STEPS_PER_OCCASION`] bounds the total work.
 const MAX_NONLINEAR_SOLVER_FAILURES_PER_STEP: usize = 50;
-
-/// TSIT45 progress-window limit configured once for one `PMProblem`/occasion.
-///
-/// The window counts accepted solver steps only. Starting another exact
-/// event-loop segment resets it; coordinate rebases and residual integrations
-/// do not. The total for the occasion is diffsol's `max_number_timesteps`
-/// (see [`DEFAULT_MAX_STEPS_PER_OCCASION`]), not part of this guard.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ExplicitStepBudgetConfig {
-    pub(crate) max_accepted_steps_per_segment: usize,
-}
-
-/// Return the progress-window limit selected for one solver session.
-///
-/// Only TSIT45 uses the explicit progress guard. The implicit methods return
-/// `None`, which disables it.
-pub(crate) fn accepted_step_limits_for_solver(
-    solver: &OdeSolver,
-) -> Option<ExplicitStepBudgetConfig> {
-    match solver {
-        OdeSolver::ExplicitRk(ExplicitRkTableau::Tsit45) => Some(ExplicitStepBudgetConfig {
-            max_accepted_steps_per_segment: DEFAULT_TSIT45_MAX_ACCEPTED_STEPS_PER_SEGMENT,
-        }),
-        OdeSolver::Bdf
-        | OdeSolver::Sdirk(SdirkTableau::TrBdf2)
-        | OdeSolver::Sdirk(SdirkTableau::Esdirk34) => None,
-    }
-}
 
 /// ODE solver selection.
 ///
@@ -346,9 +311,6 @@ impl<M: OdeModel> ODE<M> {
             )?)?;
         problem.ode_options.max_number_timesteps = self.max_steps;
         problem.ode_options.max_nonlinear_solver_failures = MAX_NONLINEAR_SOLVER_FAILURES_PER_STEP;
-        problem
-            .eqn
-            .configure_explicit_step_guard(accepted_step_limits_for_solver(&self.solver));
 
         let run = OccasionRun {
             steps: &schedule.steps,

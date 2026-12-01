@@ -551,57 +551,19 @@ fn impossibly_stiff_problem_returns_descriptive_error() {
 }
 
 #[test]
-fn impossibly_stiff_explicit_problem_returns_descriptive_error() {
-    const CHILD_MARKER: &str = "PHARMSOL_RUN_IMPOSSIBLY_STIFF_EXPLICIT_CHILD";
-    if std::env::var_os(CHILD_MARKER).is_none() {
-        let executable = std::env::current_exe().expect("resolve current test executable");
-        let mut child = std::process::Command::new(executable)
-            .args([
-                "--exact",
-                "impossibly_stiff_explicit_problem_returns_descriptive_error",
-                "--nocapture",
-            ])
-            .env(CHILD_MARKER, "1")
-            .spawn()
-            .expect("spawn bounded explicit-stiffness test");
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-        loop {
-            if let Some(status) = child.try_wait().expect("query child test status") {
-                assert!(status.success(), "explicit-stiffness child test failed");
-                return;
-            }
-            if std::time::Instant::now() >= deadline {
-                match child.kill() {
-                    Ok(()) => {
-                        child.wait().expect("reap explicit-stiffness child test");
-                        panic!(
-                            "TSIT45 did not hit its accepted-step work limit within thirty \
-                             seconds; one extreme trajectory could stall a long-running job"
-                        );
-                    }
-                    Err(kill_error) => {
-                        let status = child
-                            .wait()
-                            .expect("reap explicit-stiffness child after exit race");
-                        assert!(
-                            status.success(),
-                            "explicit-stiffness child failed while reaching the deadline \
-                             ({kill_error})"
-                        );
-                        return;
-                    }
-                }
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-    }
-
+fn impossibly_stiff_explicit_problem_hits_the_step_limit() {
+    // ke = 1e12 confines TSIT45 to steps of about 3e-12 h, so the 24 h
+    // infusion would need around 1e13 accepted steps. The occasion step
+    // limit must stop it with a message that points to an implicit solver.
+    // The limit is lowered from its 10M default to keep this test fast in
+    // debug builds.
     let ke = 1e12;
     let subject = Subject::builder("impossibly_stiff_explicit")
         .infusion(0.0, ke * 24.0, "iv", 24.0)
         .missing_observation(48.0, "cp")
         .build();
-    let model = infusion_model(OdeSolver::ExplicitRk(ExplicitRkTableau::Tsit45));
+    let model =
+        infusion_model(OdeSolver::ExplicitRk(ExplicitRkTableau::Tsit45)).with_max_steps(500_000);
     let parameters =
         Parameters::with_model(&model, [("ke", ke)]).expect("parameters should validate");
 
@@ -610,23 +572,11 @@ fn impossibly_stiff_explicit_problem_returns_descriptive_error() {
         .expect_err("an explicit solver should reject this impossible stiffness");
     let message = error.to_string();
     assert!(
-        message.contains(
-            "TSIT45 accepted-step budget exhausted (budget scope = insufficient segment progress)"
-        ) && message.contains("segment start =")
-            && message.contains("target =")
-            && message.contains("numeric gap (target - start) =")
-            && message.contains("progress window start =")
-            && message.contains("actual progress =")
-            && message.contains("required progress =")
-            && message.contains("progress fraction =")
-            && message.contains("minimum progress fraction = 1.0000000000000000e-4")
-            && message.contains("last accepted absolute time =")
-            && message.contains("window count/limit = 500000/500000")
-            && !message.contains("with_max_steps")
-            && message.contains("no incomplete state was returned")
-            && message.contains("explicitly choose an implicit solver")
-            && message.contains("model stiffness and state/time/unit scaling"),
-        "insufficient progress should return the direct bounded diagnostic: {message}"
+        message.contains("limit of 500000 solver steps for one occasion")
+            && message.contains("too stiff for an explicit solver")
+            && message.contains("ke=1000000000000.0"),
+        "the step limit should name itself, suggest an implicit solver and identify the \
+         trajectory: {message}"
     );
 }
 

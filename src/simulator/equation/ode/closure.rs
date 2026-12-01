@@ -1,4 +1,3 @@
-use super::{ExplicitStepBudgetConfig, MIN_TSIT45_PROGRESS_FRACTION_PER_WINDOW};
 use crate::simulator::equation::model::InfusionDose;
 use crate::{Covariates, PharmsolError};
 use diffsol::{
@@ -267,128 +266,6 @@ impl IntegrationSchedule {
                 rateiv[track.input] = rate;
             }
         }
-    }
-}
-
-/// Per-PMProblem/occasion progress guard for TSIT45.
-///
-/// The window counts accepted solver steps only. It is a dimensionless
-/// progress check: a productive window starts a new window at its last
-/// accepted absolute time, while a stagnant window fails closed. A new exact
-/// segment resets the window; coordinate rebases and residual integrations do
-/// not. The total for the occasion is bounded by diffsol's
-/// `max_number_timesteps`, not here.
-#[derive(Debug, Clone)]
-struct ExplicitStepGuard {
-    config: Cell<Option<ExplicitStepBudgetConfig>>,
-    accepted_steps_in_window: Cell<usize>,
-    segment_start_time: Cell<f64>,
-    segment_target_time: Cell<f64>,
-    progress_window_start_time: Cell<f64>,
-    last_accepted_time: Cell<f64>,
-}
-
-impl Default for ExplicitStepGuard {
-    fn default() -> Self {
-        Self {
-            config: Cell::new(None),
-            accepted_steps_in_window: Cell::new(0),
-            segment_start_time: Cell::new(f64::NAN),
-            segment_target_time: Cell::new(f64::NAN),
-            progress_window_start_time: Cell::new(f64::NAN),
-            last_accepted_time: Cell::new(f64::NAN),
-        }
-    }
-}
-
-impl ExplicitStepGuard {
-    fn configure(&self, config: Option<ExplicitStepBudgetConfig>) {
-        self.config.set(config);
-        self.accepted_steps_in_window.set(0);
-        self.segment_start_time.set(f64::NAN);
-        self.segment_target_time.set(f64::NAN);
-        self.progress_window_start_time.set(f64::NAN);
-        self.last_accepted_time.set(f64::NAN);
-    }
-
-    fn begin_segment(&self, start_time: f64, target_time: f64) {
-        if self.config.get().is_none() {
-            return;
-        }
-        self.accepted_steps_in_window.set(0);
-        self.segment_start_time.set(start_time);
-        self.segment_target_time.set(target_time);
-        self.progress_window_start_time.set(start_time);
-        self.last_accepted_time.set(start_time);
-    }
-
-    fn record_accepted_step(&self, absolute_time: f64) {
-        if self.config.get().is_some() {
-            self.accepted_steps_in_window
-                .set(self.accepted_steps_in_window.get().saturating_add(1));
-            self.last_accepted_time.set(absolute_time);
-        }
-    }
-
-    fn progress_stats(&self) -> (f64, f64, f64, f64) {
-        let numeric_gap = self.segment_target_time.get() - self.segment_start_time.get();
-        let actual_progress = self.last_accepted_time.get() - self.progress_window_start_time.get();
-        let required_progress = numeric_gap * MIN_TSIT45_PROGRESS_FRACTION_PER_WINDOW;
-        let progress_fraction = actual_progress / numeric_gap;
-        (
-            numeric_gap,
-            actual_progress,
-            required_progress,
-            progress_fraction,
-        )
-    }
-
-    fn window_is_productive(&self) -> bool {
-        let (numeric_gap, actual_progress, _, progress_fraction) = self.progress_stats();
-        numeric_gap.is_finite()
-            && numeric_gap > 0.0
-            && actual_progress.is_finite()
-            && actual_progress >= 0.0
-            && progress_fraction.is_finite()
-            && progress_fraction >= MIN_TSIT45_PROGRESS_FRACTION_PER_WINDOW
-    }
-
-    fn check_due(&self) -> bool {
-        let Some(config) = self.config.get() else {
-            return false;
-        };
-        self.accepted_steps_in_window.get() >= config.max_accepted_steps_per_segment
-    }
-
-    /// Check the guard immediately before requesting another solver step.
-    /// Productive-window state is reset only here, never while rebasing a
-    /// residual or changing the solver coordinate origin.
-    fn check_at_next_step(&self) -> Option<PharmsolError> {
-        let config = self.config.get()?;
-        if self.accepted_steps_in_window.get() >= config.max_accepted_steps_per_segment {
-            if self.window_is_productive() {
-                self.accepted_steps_in_window.set(0);
-                self.progress_window_start_time
-                    .set(self.last_accepted_time.get());
-                return None;
-            }
-            return Some(self.error_for(config));
-        }
-        None
-    }
-
-    fn error_for(&self, config: ExplicitStepBudgetConfig) -> PharmsolError {
-        let segment_start_time = self.segment_start_time.get();
-        let segment_target_time = self.segment_target_time.get();
-        let (numeric_gap, actual_progress, required_progress, progress_fraction) =
-            self.progress_stats();
-        PharmsolError::OtherError(format!(
-            "TSIT45 accepted-step budget exhausted (budget scope = insufficient segment progress) for exact smooth segment; segment start = {segment_start_time:.16e}; target = {segment_target_time:.16e}; numeric gap (target - start) = {numeric_gap:.16e}; progress window start = {:.16e}; actual progress = {actual_progress:.16e}; required progress = {required_progress:.16e}; progress fraction = {progress_fraction:.16e}; minimum progress fraction = {MIN_TSIT45_PROGRESS_FRACTION_PER_WINDOW:.16e}; last accepted absolute time = {:.16e}; window count/limit = {}/{}; no incomplete state was returned. This is a dimensionless computational work budget, independent of model time and tolerance heuristics. Inspect model stiffness and state/time/unit scaling, or explicitly choose an implicit solver (BDF, TRBDF2, or ESDIRK34).",
-            self.progress_window_start_time.get(),
-            self.last_accepted_time.get(),
-            self.accepted_steps_in_window.get(),
-            config.max_accepted_steps_per_segment,
-        ))
     }
 }
 
@@ -723,7 +600,6 @@ where
     covariates: Covariates,
     integration_schedule: IntegrationSchedule,
     time_origin: Cell<f64>,
-    explicit_step_guard: ExplicitStepGuard,
     rateiv_buffer: RefCell<V>,
     jvp_x_buffer: RefCell<V>,
     jvp_base_buffer: RefCell<V>,
@@ -748,31 +624,6 @@ where
     /// Start a new local coordinate at an accepted absolute-time state.
     pub(crate) fn rebase_time_origin(&self, absolute_time: f64) {
         self.time_origin.set(absolute_time);
-    }
-
-    /// Configure the private progress guard once for this solver session.
-    /// `None` keeps it disabled for implicit sessions.
-    pub(crate) fn configure_explicit_step_guard(&self, config: Option<ExplicitStepBudgetConfig>) {
-        self.explicit_step_guard.configure(config);
-    }
-
-    /// Start a new exact event-loop integration segment. A coordinate rebase
-    /// and its residual integration deliberately do not call this method.
-    pub(crate) fn begin_explicit_step_segment(&self, start_time: f64, target_time: f64) {
-        self.explicit_step_guard
-            .begin_segment(start_time, target_time);
-    }
-
-    pub(crate) fn record_explicit_accepted_step(&self, absolute_time: f64) {
-        self.explicit_step_guard.record_accepted_step(absolute_time);
-    }
-
-    pub(crate) fn explicit_step_budget_check_due(&self) -> bool {
-        self.explicit_step_guard.check_due()
-    }
-
-    pub(crate) fn check_explicit_step_budget(&self) -> Option<PharmsolError> {
-        self.explicit_step_guard.check_at_next_step()
     }
 
     pub(crate) fn set_left_continuity_time(&self, time: Option<f64>) {
@@ -863,7 +714,6 @@ where
             covariates,
             integration_schedule,
             time_origin: Cell::new(time_origin),
-            explicit_step_guard: ExplicitStepGuard::default(),
             rateiv_buffer,
             jvp_x_buffer,
             jvp_base_buffer,

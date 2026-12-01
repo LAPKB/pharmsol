@@ -791,10 +791,6 @@ where
             });
 
         let segment_start_time = current_time;
-        solver
-            .problem()
-            .eqn
-            .begin_explicit_step_segment(segment_start_time, absolute_stop_time);
         let configured_minimum_timestep = *solver.config().as_base_ref().minimum_timestep;
         let short_segment = absolute_stop_time - segment_start_time
             <= MINIMUM_TIMESTEP_HEADROOM * configured_minimum_timestep;
@@ -946,30 +942,11 @@ where
     H: FnMut() -> Result<(), PharmsolError>,
 {
     loop {
-        if solver.problem().eqn.explicit_step_budget_check_due() {
-            // Drain callback errors before deciding whether this is a
-            // productive window reset or a fail-closed guard error.
-            after_step()?;
-            if let Some(error) = solver.problem().eqn.check_explicit_step_budget() {
-                return Err(error);
-            }
-        }
-
         match solver.step() {
             Ok(OdeSolverStopReason::InternalTimestep) => {
-                let accepted_time = solver.problem().eqn.absolute_time(solver.state().t);
-                solver
-                    .problem()
-                    .eqn
-                    .record_explicit_accepted_step(accepted_time);
                 after_step()?;
             }
             Ok(OdeSolverStopReason::TstopReached) => {
-                let accepted_time = solver.problem().eqn.absolute_time(solver.state().t);
-                solver
-                    .problem()
-                    .eqn
-                    .record_explicit_accepted_step(accepted_time);
                 // Keep left-continuity active while reconciling the accepted
                 // state. In particular, a residual close segment ending at a
                 // covariate or infusion boundary must use the segment on the
@@ -1085,11 +1062,6 @@ where
                 }
             }
             Ok(OdeSolverStopReason::RootFound(root_time, _)) => {
-                let accepted_time = solver.problem().eqn.absolute_time(solver.state().t);
-                solver
-                    .problem()
-                    .eqn
-                    .record_explicit_accepted_step(accepted_time);
                 after_step()?;
                 let absolute_root_time = solver.problem().eqn.absolute_time(root_time);
                 return Err(PharmsolError::OtherError(format!(
@@ -1170,7 +1142,7 @@ mod tests {
     }
     use diffsol::{NalgebraContext, OdeBuilder};
 
-    type GuardTestRhs = fn(&V, &V, f64, &mut V, &V, &V, &Covariates);
+    type TestRhs = fn(&V, &V, f64, &mut V, &V, &V, &Covariates);
 
     fn unit_rhs(
         _x: &V,
@@ -1184,31 +1156,7 @@ mod tests {
         dx[0] = 1.0;
     }
 
-    fn guard_test_problem(h0: f64) -> diffsol::OdeSolverProblem<PMProblem<'static, GuardTestRhs>> {
-        let covariates = Covariates::default();
-        OdeBuilder::<M>::new()
-            .atol(vec![1e-4])
-            .rtol(1e-4)
-            .t0(0.0)
-            .h0(h0)
-            .p(Vec::<f64>::new())
-            .build_from_eqn(
-                PMProblem::with_params_v(
-                    unit_rhs as GuardTestRhs,
-                    1,
-                    0,
-                    V::zeros(0, NalgebraContext::new()),
-                    &covariates,
-                    &[],
-                    V::zeros(1, NalgebraContext::new()),
-                    0.0,
-                )
-                .expect("finite test ODE problem"),
-            )
-            .expect("test ODE builder should succeed")
-    }
-
-    macro_rules! build_guard_test_problem {
+    macro_rules! build_test_problem {
         ($h0:expr) => {{
             let covariates = Covariates::default();
             OdeBuilder::<M>::new()
@@ -1219,7 +1167,7 @@ mod tests {
                 .p(Vec::<f64>::new())
                 .build_from_eqn(
                     PMProblem::with_params_v(
-                        unit_rhs as GuardTestRhs,
+                        unit_rhs as TestRhs,
                         1,
                         0,
                         V::zeros(0, NalgebraContext::new()),
@@ -1232,25 +1180,6 @@ mod tests {
                 )
                 .expect("test ODE builder should succeed")
         }};
-    }
-
-    #[test]
-    fn explicit_step_guard_is_selected_only_for_tsit45() {
-        assert_eq!(accepted_step_limits_for_solver(&OdeSolver::Bdf), None);
-        assert_eq!(
-            accepted_step_limits_for_solver(&OdeSolver::Sdirk(SdirkTableau::TrBdf2)),
-            None
-        );
-        assert_eq!(
-            accepted_step_limits_for_solver(&OdeSolver::Sdirk(SdirkTableau::Esdirk34)),
-            None
-        );
-        assert_eq!(
-            accepted_step_limits_for_solver(&OdeSolver::ExplicitRk(ExplicitRkTableau::Tsit45)),
-            Some(ExplicitStepBudgetConfig {
-                max_accepted_steps_per_segment: 500_000,
-            })
-        );
     }
 
     #[test]
@@ -1285,7 +1214,7 @@ mod tests {
             .p(Vec::<f64>::new())
             .build_from_eqn(
                 PMProblem::with_params_v(
-                    unit_rhs as GuardTestRhs,
+                    unit_rhs as TestRhs,
                     1,
                     0,
                     V::zeros(0, NalgebraContext::new()),
@@ -1326,151 +1255,11 @@ mod tests {
     }
 
     #[test]
-    fn explicit_step_guard_rejects_stagnant_window_and_resets_it_per_segment() {
-        let problem = guard_test_problem(1.0);
-        problem
-            .eqn
-            .configure_explicit_step_guard(Some(ExplicitStepBudgetConfig {
-                max_accepted_steps_per_segment: 2,
-            }));
-        problem.eqn.begin_explicit_step_segment(10.0, 20.0);
-        problem.eqn.record_explicit_accepted_step(10.0);
-        problem.eqn.rebase_time_origin(10.0);
-        problem.eqn.record_explicit_accepted_step(10.0);
-        assert!(problem.eqn.explicit_step_budget_check_due());
-        let error = problem
-            .eqn
-            .check_explicit_step_budget()
-            .expect("a stagnant window must fail closed");
-        let message = error.to_string();
-        assert!(message.contains("budget scope = insufficient segment progress"));
-        assert!(message.contains("segment start = 1.0000000000000000e1"));
-        assert!(message.contains("target = 2.0000000000000000e1"));
-        assert!(message.contains("numeric gap (target - start) = 1.0000000000000000e1"));
-        assert!(message.contains("progress window start = 1.0000000000000000e1"));
-        assert!(message.contains("actual progress = 0.0000000000000000e0"));
-        assert!(message.contains("required progress = 1.0000000000000000e-3"));
-        assert!(message.contains("progress fraction = 0.0000000000000000e0"));
-        assert!(message.contains("minimum progress fraction = 1.0000000000000000e-4"));
-        assert!(message.contains("last accepted absolute time = 1.0000000000000000e1"));
-        assert!(message.contains("window count/limit = 2/2"));
-        assert!(!message.contains("with_max_steps"));
-        assert!(message.contains("no incomplete state was returned"));
-        assert!(message.contains("model stiffness and state/time/unit scaling"));
-        assert!(message.contains("explicitly choose an implicit solver"));
-
-        problem.eqn.begin_explicit_step_segment(20.0, 30.0);
-        assert!(!problem.eqn.explicit_step_budget_check_due());
-        problem.eqn.record_explicit_accepted_step(20.0);
-        problem.eqn.record_explicit_accepted_step(20.0);
-        let second_segment_error = problem
-            .eqn
-            .check_explicit_step_budget()
-            .expect("a stagnant window in the new segment must fail closed");
-        let second_segment_message = second_segment_error.to_string();
-        assert!(second_segment_message.contains("budget scope = insufficient segment progress"));
-        assert!(second_segment_message.contains("segment start = 2.0000000000000000e1"));
-        assert!(second_segment_message.contains("target = 3.0000000000000000e1"));
-        assert!(second_segment_message.contains("progress window start = 2.0000000000000000e1"));
-        assert!(second_segment_message.contains("window count/limit = 2/2"));
-    }
-
-    #[test]
-    fn explicit_step_guard_rejects_zero_progress_for_positive_subnormal_gap() {
-        let problem = guard_test_problem(1.0);
-        problem
-            .eqn
-            .configure_explicit_step_guard(Some(ExplicitStepBudgetConfig {
-                max_accepted_steps_per_segment: 1,
-            }));
-        let positive_subnormal_gap = f64::from_bits(1);
-        problem
-            .eqn
-            .begin_explicit_step_segment(0.0, positive_subnormal_gap);
-        problem.eqn.record_explicit_accepted_step(0.0);
-        assert!(problem.eqn.explicit_step_budget_check_due());
-
-        let error = problem
-            .eqn
-            .check_explicit_step_budget()
-            .expect("zero progress must fail closed even when required progress underflows");
-        let message = error.to_string();
-        assert!(message.contains("budget scope = insufficient segment progress"));
-        assert!(message.contains("required progress = 0.0000000000000000e0"));
-        assert!(message.contains("progress fraction = 0.0000000000000000e0"));
-        assert!(problem.eqn.explicit_step_budget_check_due());
-    }
-
-    #[test]
-    fn explicit_step_guard_continues_after_productive_window() {
-        let problem = guard_test_problem(1.0);
-        problem
-            .eqn
-            .configure_explicit_step_guard(Some(ExplicitStepBudgetConfig {
-                max_accepted_steps_per_segment: 2,
-            }));
-        problem.eqn.begin_explicit_step_segment(10.0, 20.0);
-        problem.eqn.record_explicit_accepted_step(10.0);
-        problem.eqn.record_explicit_accepted_step(10.01);
-        assert!(problem.eqn.explicit_step_budget_check_due());
-        assert!(problem.eqn.check_explicit_step_budget().is_none());
-        assert!(!problem.eqn.explicit_step_budget_check_due());
-        problem.eqn.record_explicit_accepted_step(10.02);
-        assert!(!problem.eqn.explicit_step_budget_check_due());
-    }
-
-    #[test]
-    fn rebase_and_residual_do_not_reset_the_progress_window() {
-        let problem = build_guard_test_problem!(1.0);
-        let target = 1.0e-4_f64.next_down();
-        problem
-            .eqn
-            .configure_explicit_step_guard(Some(ExplicitStepBudgetConfig {
-                max_accepted_steps_per_segment: 2,
-            }));
-        let mut solver = problem.tsit45().expect("test TSIT45 solver should build");
-        let mut dy_scratch = V::zeros(1, NalgebraContext::new());
-        // The segment is far longer than the residual, so the window holding
-        // the manual step and the residual step makes too little progress and
-        // the guard stops the residual before another step is requested.
-        problem.eqn.begin_explicit_step_segment(0.0, 1.0e3);
-        problem.eqn.record_explicit_accepted_step(0.0);
-        rebase_solver_time(&mut solver, 0.0, target, &mut dy_scratch)
-            .expect("the test rebase should preserve a positive residual");
-
-        let mut pending_reinit = false;
-        let error = integrate_to_stop(
-            &mut solver,
-            target,
-            target,
-            0.0,
-            false,
-            &mut pending_reinit,
-            false,
-            &mut dy_scratch,
-            1e-4,
-            1e-4,
-            &mut || Ok(()),
-        )
-        .expect_err("the residual must stop before requesting another step");
-
-        // The manually recorded step and the residual's accepted step share
-        // one window: neither the rebase nor the residual reset it.
-        let message = error.to_string();
-        assert!(
-            message.contains("budget scope = insufficient segment progress"),
-            "{message}"
-        );
-        assert!(message.contains("window count/limit = 2/2"), "{message}");
-        assert_eq!(solver.state().t, target);
-    }
-
-    #[test]
     fn rebase_does_not_reset_the_occasion_step_count() {
         // diffsol counts accepted steps from construction; pharmsol's
         // coordinate rebase goes through `set_state`, which must not reset
         // that count, or the per-occasion cap would restart at every rebase.
-        let mut problem = build_guard_test_problem!(1e-5);
+        let mut problem = build_test_problem!(1e-5);
         problem.ode_options.max_number_timesteps = 1;
         let mut solver = problem.tsit45().expect("test TSIT45 solver should build");
         let mut dy_scratch = V::zeros(1, NalgebraContext::new());
@@ -1493,14 +1282,9 @@ mod tests {
     }
 
     #[test]
-    fn advance_resets_progress_window_but_not_occasion_step_count() {
-        let mut problem = build_guard_test_problem!(1.0);
+    fn occasion_step_count_carries_across_segments() {
+        let mut problem = build_test_problem!(1.0);
         problem.ode_options.max_number_timesteps = 2;
-        problem
-            .eqn
-            .configure_explicit_step_guard(Some(ExplicitStepBudgetConfig {
-                max_accepted_steps_per_segment: 1,
-            }));
         let mut solver = problem.tsit45().expect("test TSIT45 solver should build");
         let mut integration_boundary_cursor = 0;
         let mut pending_reinit = false;
@@ -1532,7 +1316,7 @@ mod tests {
             1e-4,
             &mut || Ok(()),
         )
-        .expect("a new exact segment should reset the progress window");
+        .expect("the second segment is within the cap");
 
         let state_before_third = solver.state().t;
         let third_target = state_before_third + solver.state().h;
@@ -1554,95 +1338,10 @@ mod tests {
     }
 
     #[test]
-    fn disabled_explicit_step_guard_never_limits_implicit_session() {
-        let problem = guard_test_problem(1.0);
-        problem
-            .eqn
-            .configure_explicit_step_guard(accepted_step_limits_for_solver(&OdeSolver::Bdf));
-        problem.eqn.begin_explicit_step_segment(0.0, 2.0);
-        for time in 1..=4 {
-            problem.eqn.record_explicit_accepted_step(f64::from(time));
-        }
-        assert!(!problem.eqn.explicit_step_budget_check_due());
-    }
-
-    #[test]
-    fn explicit_step_guard_checks_before_requesting_next_step() {
-        let problem = build_guard_test_problem!(1.0);
-        problem
-            .eqn
-            .configure_explicit_step_guard(Some(ExplicitStepBudgetConfig {
-                max_accepted_steps_per_segment: 1,
-            }));
-        let mut solver = problem.tsit45().expect("test TSIT45 solver should build");
-        let mut integration_boundary_cursor = 0;
-        let mut pending_reinit = false;
-        let mut dy_scratch = V::zeros(1, NalgebraContext::new());
-
-        let error = advance_solver_to_event(
-            &mut solver,
-            10.0,
-            &mut integration_boundary_cursor,
-            &mut pending_reinit,
-            &mut dy_scratch,
-            1e-4,
-            1e-4,
-            &mut || Ok(()),
-        )
-        .expect_err("the second accepted step must be blocked");
-        let message = error.to_string();
-        assert!(message.contains("budget scope = insufficient segment progress"));
-        assert!(message.contains("numeric gap (target - start)"));
-        assert!(message.contains("progress window start ="));
-        assert!(message.contains("actual progress ="));
-        assert!(message.contains("required progress ="));
-        assert!(message.contains("progress fraction ="));
-        assert!(message.contains("window count/limit = 1/1"));
-        assert!(message.contains("last accepted absolute time"));
-        assert!(message.contains("no incomplete state was returned"));
-        assert!(message.contains("explicitly choose an implicit solver"));
-        assert!(solver.state().t > 0.0);
-        assert!(solver.state().t < 10.0);
-    }
-
-    #[test]
-    fn explicit_step_guard_accepts_exact_completion_on_final_step() {
-        let problem = build_guard_test_problem!(1.0);
-        let final_target = 1.0e-4_f64.next_down();
-        problem
-            .eqn
-            .configure_explicit_step_guard(Some(ExplicitStepBudgetConfig {
-                max_accepted_steps_per_segment: 1,
-            }));
-        let mut solver = problem.tsit45().expect("test TSIT45 solver should build");
-        let mut integration_boundary_cursor = 0;
-        let mut pending_reinit = false;
-        let mut dy_scratch = V::zeros(1, NalgebraContext::new());
-
-        advance_solver_to_event(
-            &mut solver,
-            final_target,
-            &mut integration_boundary_cursor,
-            &mut pending_reinit,
-            &mut dy_scratch,
-            1e-4,
-            1e-4,
-            &mut || Ok(()),
-        )
-        .expect("a final permitted step that reaches the target is complete");
-        assert_eq!(solver.state().t, final_target);
-    }
-
-    #[test]
     fn step_cap_accepts_exact_completion_on_final_permitted_step() {
-        let mut problem = build_guard_test_problem!(1.0);
+        let mut problem = build_test_problem!(1.0);
         problem.ode_options.max_number_timesteps = 1;
         let final_target = 1.0e-4_f64.next_down();
-        problem
-            .eqn
-            .configure_explicit_step_guard(Some(ExplicitStepBudgetConfig {
-                max_accepted_steps_per_segment: 2,
-            }));
         let mut solver = problem.tsit45().expect("test TSIT45 solver should build");
         let mut integration_boundary_cursor = 0;
         let mut pending_reinit = false;
@@ -1664,7 +1363,7 @@ mod tests {
 
     #[test]
     fn callback_error_precedes_set_stop_time_error() {
-        let problem = build_guard_test_problem!(1.0);
+        let problem = build_test_problem!(1.0);
         let mut solver = problem
             .bdf::<diffsol::NalgebraLU<f64>>()
             .expect("test BDF solver should build");
@@ -1688,13 +1387,9 @@ mod tests {
     }
 
     #[test]
-    fn callback_error_precedes_explicit_step_budget_error() {
-        let problem = build_guard_test_problem!(1.0);
-        problem
-            .eqn
-            .configure_explicit_step_guard(Some(ExplicitStepBudgetConfig {
-                max_accepted_steps_per_segment: 0,
-            }));
+    fn callback_error_precedes_step_cap_error() {
+        let mut problem = build_test_problem!(1.0);
+        problem.ode_options.max_number_timesteps = 0;
         let mut solver = problem.tsit45().expect("test TSIT45 solver should build");
         let mut integration_boundary_cursor = 0;
         let mut pending_reinit = false;
