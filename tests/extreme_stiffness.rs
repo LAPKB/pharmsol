@@ -174,8 +174,10 @@ fn ulp_scale_gap_between_observations_recovers() {
     // Two observations 3e-14 apart at t = 0.1: too far apart for diffsol to
     // report the second stop as already reached. With diffsol 0.18's
     // `min_timestep` of 1e-13 this gap crushed the step size below recovery.
-    // Since diffsol 0.19 the minimum is f64::EPSILON, so the gap is above it
-    // and this now checks that close stops are resolved exactly.
+    // Since diffsol 0.19 the minimum is f64::EPSILON, so the gap is above it.
+    // At t = 0.1 diffsol's stop tolerance is a material part of the 3e-14
+    // gap, so pharmsol rebases the segment to local t = 0 first; this checks
+    // that close stops are resolved exactly.
     let close = 0.1_f64 + 3e-14;
     assert!(close > 0.1, "gap must be representable");
     let ke = 0.5;

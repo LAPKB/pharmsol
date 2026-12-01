@@ -418,15 +418,19 @@ const MAX_STOP_SNAP_FRACTION_OF_SEGMENT: f64 = 1e-9;
 /// whole ULP-short infusion could be skipped, or part of a microsecond-long
 /// infusion lost.
 ///
-/// When the tolerance reaches [`MAX_STOP_SNAP_FRACTION_OF_SEGMENT`] of the
+/// When the tolerance exceeds [`MAX_STOP_SNAP_FRACTION_OF_SEGMENT`] of the
+/// gap, which happens when `|t| + |h|` is more than about 45,000 times the
 /// gap, the caller treats the stop as `StopTimeAtCurrentTime`, leaving the
 /// state untouched, so the segment is rebased and integrated from local
-/// `t = 0`. The rebase also leaves `h <= gap`, so the tolerance falls to about
-/// `100 ε` times the gap, far below that fraction, and no snap in the segment
-/// can relabel more than that.
+/// `t = 0`. The rebase also leaves `h <= gap`, so for the rest of the segment
+/// the tolerance stays within `100 ε` times a few gap lengths (the last step
+/// may grow before the final check), far below that fraction.
+///
+/// The comparison is strict so that a subnormal gap, for which both sides
+/// underflow to zero after the rebase, does not fire a second time.
 fn stop_snap_could_skip_dynamics(state_time: f64, step: f64, stop_time: f64) -> bool {
     let troundoff = 100.0 * f64::EPSILON * (state_time.abs() + step.abs());
-    troundoff >= MAX_STOP_SNAP_FRACTION_OF_SEGMENT * (stop_time - state_time).abs()
+    troundoff > MAX_STOP_SNAP_FRACTION_OF_SEGMENT * (stop_time - state_time).abs()
 }
 
 fn ensure_no_material_infusion_is_skipped<'a, F, S>(
@@ -553,18 +557,17 @@ enum ReachedStop {
 
 /// Reconcile the accepted state after diffsol reports `TstopReached`.
 ///
-/// Diffsol's stop comparison is intentionally tolerant: an accepted state may
-/// be a few ULPs short of the requested stop. Such a state must not be
-/// relabeled. It is rebased once at its accepted absolute time so the complete
-/// residual interval can be integrated. A state past the stop is instead
-/// interpolated with diffsol's `state_mut_back` contract.
-///
 /// Since diffsol 0.19, `handle_tstop` snaps the state time onto the stop
 /// before reporting `TstopReached`, so the state arrives here at the stop
-/// exactly. The relabel this hides is kept below
-/// [`MAX_STOP_SNAP_FRACTION_OF_SEGMENT`] of the segment by
-/// [`stop_snap_could_skip_dynamics`]. The rebase and interpolation paths remain
-/// for any state that still arrives short of or past the stop.
+/// exactly and this returns [`ReachedStop::Exact`]. The relabel the snap hides
+/// is kept below [`MAX_STOP_SNAP_FRACTION_OF_SEGMENT`] of the segment by
+/// [`stop_snap_could_skip_dynamics`].
+///
+/// The other paths handle a state that still arrives short of or past the
+/// stop, as diffsol 0.18 reported it. A state short of the stop must not be
+/// relabeled: it is rebased once at its accepted absolute time so the
+/// residual interval can be integrated. A state past the stop is
+/// interpolated with diffsol's `state_mut_back` contract.
 #[allow(clippy::too_many_arguments)]
 fn normalize_reached_stop<'a, F, S>(
     solver: &mut S,
@@ -592,10 +595,9 @@ where
             "ODE solver reached a stop whose absolute state time is not finite: local state = {state_time:?}, absolute state = {absolute_state_time:?}"
         )));
     }
-    // Absolute model time is authoritative. Diffsol may report `TstopReached`
-    // with its local state one ULP below the local stop even though adding the
-    // time origin maps that accepted state exactly to the requested event.
-    // In that case there is no absolute residual—and no dynamics—to integrate.
+    // Absolute model time is authoritative. A local state that maps exactly to
+    // the requested event through the time origin has no absolute residual,
+    // and no dynamics, to integrate, even if the local times differ.
     if absolute_state_time == absolute_stop_time {
         return Ok(ReachedStop::Exact);
     }
@@ -1249,6 +1251,27 @@ mod tests {
                 max_accepted_steps_per_segment: 500_000,
             })
         );
+    }
+
+    #[test]
+    fn stop_snap_check_fires_above_a_billionth_of_the_segment() {
+        // At local t = 1e4, diffsol's tolerance 100 eps |t| is about 2.2e-10,
+        // a billionth of a 0.22 h segment.
+        assert!(stop_snap_could_skip_dynamics(1.0e4, 0.0, 1.0e4 + 0.2));
+        assert!(!stop_snap_could_skip_dynamics(1.0e4, 0.0, 1.0e4 + 0.25));
+        // A large step proposal counts too.
+        assert!(stop_snap_could_skip_dynamics(0.0, 1.0e4, 0.2));
+        // Stops already within the tolerance still fire.
+        assert!(stop_snap_could_skip_dynamics(
+            10.0,
+            1e-3,
+            10.0_f64.next_up()
+        ));
+        // After a rebase (local t = 0, h = gap) it never fires again, even
+        // for a subnormal gap where both sides underflow to zero.
+        assert!(!stop_snap_could_skip_dynamics(0.0, 3e-14, 3e-14));
+        let subnormal = f64::from_bits(1);
+        assert!(!stop_snap_could_skip_dynamics(0.0, subnormal, subnormal));
     }
 
     #[test]

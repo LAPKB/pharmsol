@@ -622,8 +622,9 @@ fn ode_infusions_back_to_back_discontinuities_conserve_dose() {
 fn ode_infusions_accepted_stop_before_event_keeps_integrating() {
     // The infusion ends exactly one ULP after the observation at t = 10.
     // After landing on the observation stop the solver is already within
-    // diffsol's round-off of the end boundary, so `set_stop_time` reports
-    // `StopTimeAtCurrentTime`, which confirms the boundary is reached.
+    // diffsol's round-off of the end boundary. pharmsol detects that before
+    // calling `set_stop_time` (which would snap onto it since diffsol 0.19)
+    // and rebases, so the ULP to the boundary is integrated, not skipped.
     // The reached boundary is *before* the observation at
     // t = 20, so the event loop must keep integrating toward it; breaking
     // early would evaluate the observation with the state frozen at the
@@ -736,9 +737,9 @@ fn dense_observations_a_few_ulps_from_event_time_do_not_error() {
     // Regression test for the 0.28.5 event loop: dense prediction grids
     // built with floating-point accumulation (e.g. a `t += 0.05` grid over
     // 0..24) place requested times a few ULPs away from event times. Here
-    // the bolus at t = 12 meets observations ~16 ULPs on either side;
-    // `set_stop_time` reports `StopTimeAtCurrentTime` for those stops and
-    // the loop must treat them as reached instead of erroring.
+    // the bolus at t = 12 meets observations ~16 ULPs on either side.
+    // Those stops lie within diffsol's round-off of the state time; pharmsol
+    // rebases and integrates the few ULPs instead of erroring.
     let ulp = 12.0f64.next_up() - 12.0;
     let subject = Subject::builder("dense_grid_near_event")
         .bolus(0.0, 200.0, 0)
