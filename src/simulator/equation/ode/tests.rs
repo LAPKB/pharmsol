@@ -534,7 +534,7 @@ fn clones_with_other_solver_settings_do_not_share_cache_entries() {
     let parameters = [0.0];
     let key = ode.prediction_key(&subject, &parameters);
 
-    let retuned = ode.clone();
+    let retuned = ode.clone().with_tolerances(1e-8, 1e-8);
     assert_ne!(retuned.prediction_key(&subject, &parameters), key);
 
     let resolved = ode
