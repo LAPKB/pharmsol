@@ -458,6 +458,69 @@ fn with_max_steps_limits_accepted_steps_per_occasion() {
     }
 }
 
+// Log-saturable elimination into a second state that collects the
+// eliminated amount. `ln(1 + x)` is undefined below x = -1, so a Newton
+// iterate that overshoots past -1 makes the right-hand side NaN and the
+// nonlinear solve fails.
+fn log_elimination_function(
+    x: &V,
+    p: &V,
+    _t: f64,
+    dx: &mut V,
+    b: &V,
+    _rateiv: &V,
+    _cov: &Covariates,
+) {
+    let elimination = p[0] * x[0].ln_1p();
+    dx[0] = b[0] - elimination;
+    dx[1] = elimination;
+}
+
+fn eliminated_amount_output(x: &V, _p: &V, _t: f64, _cov: &Covariates, y: &mut V) {
+    y[0] = x[1];
+}
+
+#[test]
+fn implicit_step_recovers_from_more_than_ten_newton_failures() {
+    // Nothing happens before the dose at t = 1000, so the implicit solvers
+    // start the 24 h segment after it with a step of up to 24 h. At an
+    // elimination rate of 1e6 per hour that step needs more than ten Newton
+    // failures, each after the first cutting it by 0.3, before the iterates
+    // stay above x = -1. diffsol's default of 10 failures per step rejected
+    // it ("Newton solver failed 11 times"); diffsol 0.18 and
+    // MAX_NONLINEAR_SOLVER_FAILURES_PER_STEP accept it. TSIT45 is left out:
+    // it has no Newton solve, and this problem is far too stiff for it.
+    let subject = Subject::builder("newton_failures")
+        .observation(0.0, 0.0, 0)
+        .bolus(1000.0, 100.0, 0)
+        .observation(1024.0, 0.0, 0)
+        .build();
+
+    for solver in [
+        OdeSolver::Bdf,
+        OdeSolver::Sdirk(SdirkTableau::TrBdf2),
+        OdeSolver::Sdirk(SdirkTableau::Esdirk34),
+    ] {
+        let predictions = ODE::new(
+            log_elimination_function,
+            zero_lag,
+            unit_fa,
+            zero_init,
+            eliminated_amount_output,
+        )
+        .with_nstates(2)
+        .with_ndrugs(1)
+        .with_nout(1)
+        .with_solver(solver.clone())
+        .predict(&subject, &crate::parameters::dense([1.0e6]))
+        .unwrap_or_else(|error| panic!("{solver:?}: {error}"))
+        .flat_predictions();
+
+        // The whole dose has been eliminated by t = 1024.
+        assert_relative_eq!(predictions[1], 100.0, max_relative = 1e-6);
+    }
+}
+
 #[test]
 fn clones_with_other_solver_settings_do_not_share_cache_entries() {
     let ode = simple_ode();
@@ -660,7 +723,9 @@ fn dense_observations_a_few_ulps_from_event_time_do_not_error() {
 // diffsol's convergence heuristics and then recover via step-size
 // reduction. Up to diffsol 0.18 those recovered failures accumulated in a
 // cumulative 50-failure limit over the whole run. Since diffsol 0.19 the
-// limit applies per step, so they no longer add up across boundaries.
+// limit applies per step (pharmsol sets it to
+// MAX_NONLINEAR_SOLVER_FAILURES_PER_STEP), so they no longer add up across
+// boundaries.
 fn hybrid_phage_diffeq(x: &V, _p: &V, _t: f64, dx: &mut V, _b: &V, rateiv: &V, _cov: &Covariates) {
     let eps = 1.0e-12_f64;
     let soft = |v: f64| 0.5 * (v + (v * v + eps * eps).sqrt());
@@ -739,9 +804,11 @@ fn ode_infusions_long_horizon_boundary_failures_do_not_accumulate() {
     // Exact finite-f64 reproduction of debug/dat.csv subject `1`: 103
     // short infusions and 42 observations (with duplicates). This was a
     // regression test for Newton failures adding up past diffsol 0.18's
-    // cumulative 50-failure limit. diffsol 0.19 made that limit per step, so
-    // the test now checks that this long, stiff, event-dense occasion
-    // finishes, and that it fits in pharmsol's per-occasion step budget,
+    // cumulative 50-failure limit. Since diffsol 0.19 the limit applies to
+    // each step instead (diffsol's default is 10; pharmsol sets
+    // MAX_NONLINEAR_SOLVER_FAILURES_PER_STEP), so the test now checks that
+    // this long, stiff, event-dense occasion finishes, and that it fits in
+    // pharmsol's per-occasion step budget,
     // which is above diffsol's default of 5000 steps. `build()` orders
     // events by time, so the two tables reproduce the interleaved source
     // schedule exactly.

@@ -52,6 +52,19 @@ const MIN_TSIT45_PROGRESS_FRACTION_PER_WINDOW: f64 = 1e-4;
 /// rtol = atol = 1e-8 it takes about 6.6M (TRBDF2). A stalled or chattering
 /// trajectory reaches the limit in a few seconds instead of running unbounded.
 pub const DEFAULT_MAX_STEPS_PER_OCCASION: usize = 10_000_000;
+/// Nonlinear (Newton) solver failures one implicit step may absorb before
+/// diffsol aborts it with `TooManyNonlinearSolverFailures`.
+///
+/// diffsol refreshes the Jacobian on the first failure of a step and cuts the
+/// step size by 0.3 on every later one. Its default since 0.19 is 10 per step,
+/// so one step can shrink by at most 0.3^9 (about 2e-5). That is too little
+/// when a step carried through a quiet stretch meets a dose that makes the
+/// system stiff. Up to diffsol 0.18 the limit was 50 over the whole occasion,
+/// so allowing 50 per step never rejects a step that 0.18 accepted. 49 cuts
+/// (0.3^49, about 2e-26) shrink any step below diffsol's minimum step size, so
+/// in practice the step-size floor ends a hopeless step before this count
+/// does, and [`DEFAULT_MAX_STEPS_PER_OCCASION`] bounds the total work.
+const MAX_NONLINEAR_SOLVER_FAILURES_PER_STEP: usize = 50;
 
 /// Accepted-step limits configured once for one `PMProblem`/occasion.
 ///
@@ -351,6 +364,7 @@ impl<M: OdeModel> ODE<M> {
             )?)?;
         problem.ode_options.max_number_timesteps =
             max_number_timesteps_for_solver(&self.solver, self.max_steps);
+        problem.ode_options.max_nonlinear_solver_failures = MAX_NONLINEAR_SOLVER_FAILURES_PER_STEP;
         problem
             .eqn
             .configure_explicit_step_guard(accepted_step_limits_for_solver(
