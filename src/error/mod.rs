@@ -158,7 +158,8 @@ fn describe_diffsol_error(
             ),
             OdeSolverError::TooManyTimesteps { time, num_steps } => format!(
                 "reached the limit of {num_steps} solver steps for one occasion at t = {time:.4}{toward}; \
-                 the dynamics may be discontinuous (e.g. sign, abs or a threshold in the equations) \
+                 the dynamics may be discontinuous (e.g. sign, abs or a threshold in the equations), \
+                 too stiff for an explicit solver (choose BDF, TRBDF2 or ESDIRK34 instead of TSIT45), \
                  or the parameters implausible. For a very long occasion at tight tolerances, \
                  raise the limit with `ODE::with_max_steps`."
             ),
@@ -224,6 +225,10 @@ mod tests {
         assert!(message.contains("t = 110.3400"), "{message}");
         assert!(message.contains("toward t = 120.0000"), "{message}");
         assert!(message.contains("discontinuous"), "{message}");
+        assert!(
+            message.contains("too stiff for an explicit solver"),
+            "{message}"
+        );
         assert!(message.contains("with_max_steps"), "{message}");
     }
 }

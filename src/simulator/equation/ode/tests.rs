@@ -414,6 +414,13 @@ fn decaying_route_function(
 }
 
 #[test]
+fn occasion_step_limit_defaults_to_ten_million() {
+    assert_eq!(DEFAULT_MAX_STEPS_PER_OCCASION, 10_000_000);
+    assert_eq!(simple_ode().max_steps, DEFAULT_MAX_STEPS_PER_OCCASION);
+    assert_eq!(simple_ode().with_max_steps(7).max_steps, 7);
+}
+
+#[test]
 fn with_max_steps_limits_accepted_steps_per_occasion() {
     let decay = || {
         ODE::new(
@@ -450,8 +457,7 @@ fn with_max_steps_limits_accepted_steps_per_occasion() {
             .expect_err("two steps cannot reach t = 24");
         let message = error.to_string();
         assert!(
-            message.contains("limit of 2 solver steps")
-                || message.contains("cumulative count/limit = 2/2"),
+            message.contains("limit of 2 solver steps"),
             "{solver:?}: {message}"
         );
         assert!(message.contains("with_max_steps"), "{solver:?}: {message}");

@@ -620,7 +620,7 @@ fn impossibly_stiff_explicit_problem_returns_descriptive_error() {
             && message.contains("minimum progress fraction = 1.0000000000000000e-4")
             && message.contains("last accepted absolute time =")
             && message.contains("window count/limit = 500000/500000")
-            && message.contains("cumulative count/limit = 500000/10000000")
+            && !message.contains("with_max_steps")
             && message.contains("no incomplete state was returned")
             && message.contains("explicitly choose an implicit solver")
             && message.contains("model stiffness and state/time/unit scaling"),

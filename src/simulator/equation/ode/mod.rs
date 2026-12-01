@@ -51,6 +51,10 @@ const MIN_TSIT45_PROGRESS_FRACTION_PER_WINDOW: f64 = 1e-4;
 /// tolerances, ten years of daily dosing takes at most about 310k steps; at
 /// rtol = atol = 1e-8 it takes about 6.6M (TRBDF2). A stalled or chattering
 /// trajectory reaches the limit in a few seconds instead of running unbounded.
+///
+/// diffsol enforces it as `max_number_timesteps`: one solver instance
+/// integrates a whole occasion, and diffsol counts its accepted steps from
+/// construction, across every event, rebase and restart.
 pub const DEFAULT_MAX_STEPS_PER_OCCASION: usize = 10_000_000;
 /// Nonlinear (Newton) solver failures one implicit step may absorb before
 /// diffsol aborts it with `TooManyNonlinearSolverFailures`.
@@ -66,53 +70,31 @@ pub const DEFAULT_MAX_STEPS_PER_OCCASION: usize = 10_000_000;
 /// does, and [`DEFAULT_MAX_STEPS_PER_OCCASION`] bounds the total work.
 const MAX_NONLINEAR_SOLVER_FAILURES_PER_STEP: usize = 50;
 
-/// Accepted-step limits configured once for one `PMProblem`/occasion.
+/// TSIT45 progress-window limit configured once for one `PMProblem`/occasion.
 ///
-/// Both dimensions count accepted solver steps only. Starting another exact
-/// event-loop segment resets the progress window but never the session count;
-/// coordinate rebases and residual integrations do neither. `None` disables
-/// both limits for implicit solver sessions.
+/// The window counts accepted solver steps only. Starting another exact
+/// event-loop segment resets it; coordinate rebases and residual integrations
+/// do not. The total for the occasion is diffsol's `max_number_timesteps`
+/// (see [`DEFAULT_MAX_STEPS_PER_OCCASION`]), not part of this guard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ExplicitStepBudgetConfig {
     pub(crate) max_accepted_steps_per_segment: usize,
-    pub(crate) max_accepted_steps_per_session: usize,
 }
 
-/// Return the accepted-step budgets selected for one solver session.
+/// Return the progress-window limit selected for one solver session.
 ///
-/// Only TSIT45 uses the explicit work guard, with `max_steps` as its session
-/// budget. The implicit methods are never limited by either budget; diffsol's
-/// `max_number_timesteps` bounds them instead (see
-/// [`max_number_timesteps_for_solver`]).
+/// Only TSIT45 uses the explicit progress guard. The implicit methods return
+/// `None`, which disables it.
 pub(crate) fn accepted_step_limits_for_solver(
     solver: &OdeSolver,
-    max_steps: usize,
 ) -> Option<ExplicitStepBudgetConfig> {
     match solver {
         OdeSolver::ExplicitRk(ExplicitRkTableau::Tsit45) => Some(ExplicitStepBudgetConfig {
             max_accepted_steps_per_segment: DEFAULT_TSIT45_MAX_ACCEPTED_STEPS_PER_SEGMENT,
-            max_accepted_steps_per_session: max_steps,
         }),
         OdeSolver::Bdf
         | OdeSolver::Sdirk(SdirkTableau::TrBdf2)
         | OdeSolver::Sdirk(SdirkTableau::Esdirk34) => None,
-    }
-}
-
-/// Return diffsol's `max_number_timesteps` for one solver session.
-///
-/// diffsol (>= 0.19) caps the accepted steps of one solver instance at this
-/// value (default 5000). One instance integrates a whole occasion, and long
-/// multi-dose occasions exceed 5000 in normal work. The implicit methods get
-/// `max_steps`. TSIT45 enforces `max_steps` through pharmsol's own step guard,
-/// so diffsol's cap is lifted to keep it from pre-empting that guard's
-/// diagnostics.
-pub(crate) fn max_number_timesteps_for_solver(solver: &OdeSolver, max_steps: usize) -> usize {
-    match solver {
-        OdeSolver::ExplicitRk(ExplicitRkTableau::Tsit45) => usize::MAX,
-        OdeSolver::Bdf
-        | OdeSolver::Sdirk(SdirkTableau::TrBdf2)
-        | OdeSolver::Sdirk(SdirkTableau::Esdirk34) => max_steps,
     }
 }
 
@@ -362,15 +344,11 @@ impl<M: OdeModel> ODE<M> {
                 x0,
                 time_origin,
             )?)?;
-        problem.ode_options.max_number_timesteps =
-            max_number_timesteps_for_solver(&self.solver, self.max_steps);
+        problem.ode_options.max_number_timesteps = self.max_steps;
         problem.ode_options.max_nonlinear_solver_failures = MAX_NONLINEAR_SOLVER_FAILURES_PER_STEP;
         problem
             .eqn
-            .configure_explicit_step_guard(accepted_step_limits_for_solver(
-                &self.solver,
-                self.max_steps,
-            ));
+            .configure_explicit_step_guard(accepted_step_limits_for_solver(&self.solver));
 
         let run = OccasionRun {
             steps: &schedule.steps,

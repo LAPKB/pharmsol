@@ -270,28 +270,22 @@ impl IntegrationSchedule {
     }
 }
 
-/// Per-PMProblem/occasion accepted-work guard for TSIT45.
+/// Per-PMProblem/occasion progress guard for TSIT45.
 ///
-/// The window and session limits count accepted solver steps only. The window
-/// is a dimensionless progress check: a productive window starts a new window
-/// at its last accepted absolute time, while a stagnant window fails closed.
-/// A new exact segment resets the window; coordinate rebases and residual
-/// integrations reset neither the window nor the session total.
+/// The window counts accepted solver steps only. It is a dimensionless
+/// progress check: a productive window starts a new window at its last
+/// accepted absolute time, while a stagnant window fails closed. A new exact
+/// segment resets the window; coordinate rebases and residual integrations do
+/// not. The total for the occasion is bounded by diffsol's
+/// `max_number_timesteps`, not here.
 #[derive(Debug, Clone)]
 struct ExplicitStepGuard {
     config: Cell<Option<ExplicitStepBudgetConfig>>,
     accepted_steps_in_window: Cell<usize>,
-    accepted_steps_in_session: Cell<usize>,
     segment_start_time: Cell<f64>,
     segment_target_time: Cell<f64>,
     progress_window_start_time: Cell<f64>,
     last_accepted_time: Cell<f64>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ExplicitStepBudgetScope {
-    InsufficientSegmentProgress,
-    SessionTotal,
 }
 
 impl Default for ExplicitStepGuard {
@@ -299,7 +293,6 @@ impl Default for ExplicitStepGuard {
         Self {
             config: Cell::new(None),
             accepted_steps_in_window: Cell::new(0),
-            accepted_steps_in_session: Cell::new(0),
             segment_start_time: Cell::new(f64::NAN),
             segment_target_time: Cell::new(f64::NAN),
             progress_window_start_time: Cell::new(f64::NAN),
@@ -312,7 +305,6 @@ impl ExplicitStepGuard {
     fn configure(&self, config: Option<ExplicitStepBudgetConfig>) {
         self.config.set(config);
         self.accepted_steps_in_window.set(0);
-        self.accepted_steps_in_session.set(0);
         self.segment_start_time.set(f64::NAN);
         self.segment_target_time.set(f64::NAN);
         self.progress_window_start_time.set(f64::NAN);
@@ -334,8 +326,6 @@ impl ExplicitStepGuard {
         if self.config.get().is_some() {
             self.accepted_steps_in_window
                 .set(self.accepted_steps_in_window.get().saturating_add(1));
-            self.accepted_steps_in_session
-                .set(self.accepted_steps_in_session.get().saturating_add(1));
             self.last_accepted_time.set(absolute_time);
         }
     }
@@ -367,8 +357,7 @@ impl ExplicitStepGuard {
         let Some(config) = self.config.get() else {
             return false;
         };
-        self.accepted_steps_in_session.get() >= config.max_accepted_steps_per_session
-            || self.accepted_steps_in_window.get() >= config.max_accepted_steps_per_segment
+        self.accepted_steps_in_window.get() >= config.max_accepted_steps_per_segment
     }
 
     /// Check the guard immediately before requesting another solver step.
@@ -376,9 +365,6 @@ impl ExplicitStepGuard {
     /// residual or changing the solver coordinate origin.
     fn check_at_next_step(&self) -> Option<PharmsolError> {
         let config = self.config.get()?;
-        if self.accepted_steps_in_session.get() >= config.max_accepted_steps_per_session {
-            return Some(self.error_for(config, ExplicitStepBudgetScope::SessionTotal));
-        }
         if self.accepted_steps_in_window.get() >= config.max_accepted_steps_per_segment {
             if self.window_is_productive() {
                 self.accepted_steps_in_window.set(0);
@@ -386,34 +372,22 @@ impl ExplicitStepGuard {
                     .set(self.last_accepted_time.get());
                 return None;
             }
-            return Some(
-                self.error_for(config, ExplicitStepBudgetScope::InsufficientSegmentProgress),
-            );
+            return Some(self.error_for(config));
         }
         None
     }
 
-    fn error_for(
-        &self,
-        config: ExplicitStepBudgetConfig,
-        scope: ExplicitStepBudgetScope,
-    ) -> PharmsolError {
-        let scope_name = match scope {
-            ExplicitStepBudgetScope::InsufficientSegmentProgress => "insufficient segment progress",
-            ExplicitStepBudgetScope::SessionTotal => "session total",
-        };
+    fn error_for(&self, config: ExplicitStepBudgetConfig) -> PharmsolError {
         let segment_start_time = self.segment_start_time.get();
         let segment_target_time = self.segment_target_time.get();
         let (numeric_gap, actual_progress, required_progress, progress_fraction) =
             self.progress_stats();
         PharmsolError::OtherError(format!(
-            "TSIT45 accepted-step budget exhausted (budget scope = {scope_name}) for exact smooth segment; segment start = {segment_start_time:.16e}; target = {segment_target_time:.16e}; numeric gap (target - start) = {numeric_gap:.16e}; progress window start = {:.16e}; actual progress = {actual_progress:.16e}; required progress = {required_progress:.16e}; progress fraction = {progress_fraction:.16e}; minimum progress fraction = {MIN_TSIT45_PROGRESS_FRACTION_PER_WINDOW:.16e}; last accepted absolute time = {:.16e}; window count/limit = {}/{}; cumulative count/limit = {}/{}; no incomplete state was returned. This is a dimensionless computational work budget, independent of model time and tolerance heuristics. Inspect model stiffness and state/time/unit scaling, or explicitly choose an implicit solver (BDF, TRBDF2, or ESDIRK34). A very long occasion can raise the cumulative limit with `ODE::with_max_steps`.",
+            "TSIT45 accepted-step budget exhausted (budget scope = insufficient segment progress) for exact smooth segment; segment start = {segment_start_time:.16e}; target = {segment_target_time:.16e}; numeric gap (target - start) = {numeric_gap:.16e}; progress window start = {:.16e}; actual progress = {actual_progress:.16e}; required progress = {required_progress:.16e}; progress fraction = {progress_fraction:.16e}; minimum progress fraction = {MIN_TSIT45_PROGRESS_FRACTION_PER_WINDOW:.16e}; last accepted absolute time = {:.16e}; window count/limit = {}/{}; no incomplete state was returned. This is a dimensionless computational work budget, independent of model time and tolerance heuristics. Inspect model stiffness and state/time/unit scaling, or explicitly choose an implicit solver (BDF, TRBDF2, or ESDIRK34).",
             self.progress_window_start_time.get(),
             self.last_accepted_time.get(),
             self.accepted_steps_in_window.get(),
             config.max_accepted_steps_per_segment,
-            self.accepted_steps_in_session.get(),
-            config.max_accepted_steps_per_session,
         ))
     }
 }
@@ -776,8 +750,8 @@ where
         self.time_origin.set(absolute_time);
     }
 
-    /// Configure the private accepted-work guard once for this solver
-    /// session. `None` keeps both limits disabled for implicit sessions.
+    /// Configure the private progress guard once for this solver session.
+    /// `None` keeps it disabled for implicit sessions.
     pub(crate) fn configure_explicit_step_guard(&self, config: Option<ExplicitStepBudgetConfig>) {
         self.explicit_step_guard.configure(config);
     }
