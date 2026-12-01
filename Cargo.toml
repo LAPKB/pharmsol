@@ -51,7 +51,7 @@ thiserror = { workspace = true }
 tracing = "0.1.44"
 ahash = "0.8.12"
 csv = "1.4.0"
-diffsol = "=0.20.0"
+diffsol = "=0.20.2"
 diffsol-la = "0.3.1"
 nalgebra = "0.35.0"
 ndarray = { version = "0.17.2", features = ["rayon"] }
