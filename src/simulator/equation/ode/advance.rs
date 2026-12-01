@@ -1,9 +1,9 @@
 //! Event-to-event integration on top of diffsol.
 //!
 //! [`advance_solver_to_event`] moves a solver from the current event to the
-//! next one while respecting infusion and covariate discontinuities, keeping
-//! diffsol's local clock representable, and enforcing the explicit-solver step
-//! budget. Every ODE model, native or compiled, goes through it.
+//! next one while respecting infusion and covariate discontinuities and
+//! keeping diffsol's local clock representable. Every ODE model, native or
+//! compiled, goes through it.
 
 use super::closure::PMProblem;
 use super::*;
@@ -1301,7 +1301,7 @@ mod tests {
             1e-4,
             &mut || Ok(()),
         )
-        .expect("the first segment should use its one-step budget");
+        .expect("the first segment is within the cap");
 
         let current_time = solver.state().t;
         let next_target = current_time + solver.state().h;
@@ -1407,6 +1407,9 @@ mod tests {
         )
         .expect_err("callback failure must retain precedence");
         assert!(error.to_string().contains("native callback error"));
+        // The cap refused the first step, so the callback error came from
+        // the solver-error path, not from a successful step.
+        assert_eq!(solver.state().t, 0.0);
     }
 
     #[test]

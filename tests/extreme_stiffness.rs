@@ -516,7 +516,7 @@ fn michaelis_menten_depletion_agrees_across_solvers() {
 }
 
 // ---------------------------------------------------------------------------
-// Beyond the explicit work budget: a problem that makes TSIT45 accept
+// Beyond the occasion step limit: a problem that makes a solver accept
 // impractically many tiny steps must fail with a descriptive error, not hang
 // or panic.
 // ---------------------------------------------------------------------------
