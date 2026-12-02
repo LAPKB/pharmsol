@@ -39,47 +39,29 @@ const ATOL: f64 = 1e-4;
 /// Headroom above diffsol's hard minimum after a close stop, allowing the
 /// controller to shrink a restarted step before reaching that floor again.
 const MINIMUM_TIMESTEP_HEADROOM: f64 = 4.0;
-/// Default dimensionless TSIT45 accepted-step limit for one exact smooth
-/// segment. This is a progress-check window, not model time, tolerance, or
-/// wall-clock work.
-pub(crate) const DEFAULT_TSIT45_MAX_ACCEPTED_STEPS_PER_SEGMENT: usize = 500_000;
-/// Minimum dimensionless fraction of the original exact segment gap that an
-/// accepted-step window must cover before the same segment may continue.
-const MIN_TSIT45_PROGRESS_FRACTION_PER_WINDOW: f64 = 1e-4;
-/// Default cumulative dimensionless TSIT45 accepted-step limit for one
-/// `PMProblem` (one subject occasion). Calibrated against long Pmetrics/PMcore
-/// runs; hitting it indicates a stalled trajectory, not normal work.
-pub(crate) const DEFAULT_TSIT45_MAX_ACCEPTED_STEPS_PER_SESSION: usize = 10_000_000;
-
-/// Accepted-step limits configured once for one `PMProblem`/occasion.
+/// Default limit on accepted solver steps for one subject occasion, for every
+/// solver; override it with [`ODE::with_max_steps`]. At the default
+/// tolerances, ten years of daily dosing takes at most about 310k steps; at
+/// rtol = atol = 1e-8 it takes about 6.6M (TRBDF2). A stalled or chattering
+/// trajectory reaches the limit in a few seconds instead of running unbounded.
 ///
-/// Both dimensions count accepted solver steps only. Starting another exact
-/// event-loop segment resets the progress window but never the session count;
-/// coordinate rebases and residual integrations do neither. `None` disables
-/// both limits for implicit solver sessions.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ExplicitStepBudgetConfig {
-    pub(crate) max_accepted_steps_per_segment: usize,
-    pub(crate) max_accepted_steps_per_session: usize,
-}
-
-/// Return the accepted-step budgets selected for one solver session.
+/// diffsol enforces it as `max_number_timesteps`: one solver instance
+/// integrates a whole occasion, and diffsol counts its accepted steps from
+/// construction, across every event, rebase and restart.
+pub const DEFAULT_MAX_STEPS_PER_OCCASION: usize = 10_000_000;
+/// Nonlinear (Newton) solver failures one implicit step may absorb before
+/// diffsol aborts it with `TooManyNonlinearSolverFailures`.
 ///
-/// Only TSIT45 uses the explicit work guard. The implicit methods retain their
-/// ordinary diffsol failure semantics and are never limited by either budget.
-pub(crate) fn accepted_step_limits_for_solver(
-    solver: &OdeSolver,
-) -> Option<ExplicitStepBudgetConfig> {
-    match solver {
-        OdeSolver::ExplicitRk(ExplicitRkTableau::Tsit45) => Some(ExplicitStepBudgetConfig {
-            max_accepted_steps_per_segment: DEFAULT_TSIT45_MAX_ACCEPTED_STEPS_PER_SEGMENT,
-            max_accepted_steps_per_session: DEFAULT_TSIT45_MAX_ACCEPTED_STEPS_PER_SESSION,
-        }),
-        OdeSolver::Bdf
-        | OdeSolver::Sdirk(SdirkTableau::TrBdf2)
-        | OdeSolver::Sdirk(SdirkTableau::Esdirk34) => None,
-    }
-}
+/// diffsol refreshes the Jacobian on the first failure of a step and cuts the
+/// step size by 0.3 on every later one. Its default since 0.19 is 10 per step,
+/// so one step can shrink by at most 0.3^9 (about 2e-5). That is too little
+/// when a step carried through a quiet stretch meets a dose that makes the
+/// system stiff. Up to diffsol 0.18 the limit was 50 over the whole occasion,
+/// so allowing 50 per step never rejects a step that 0.18 accepted. 49 cuts
+/// (0.3^49, about 2e-26) shrink any step below diffsol's minimum step size, so
+/// in practice the step-size floor ends a hopeless step before this count
+/// does, and [`DEFAULT_MAX_STEPS_PER_OCCASION`] bounds the total work.
+const MAX_NONLINEAR_SOLVER_FAILURES_PER_STEP: usize = 50;
 
 /// ODE solver selection.
 ///
@@ -151,6 +133,7 @@ pub struct ODE<M = NativeOde> {
     solver: OdeSolver,
     rtol: f64,
     atol: f64,
+    max_steps: usize,
     cache: Option<PredictionCache>,
 }
 
@@ -162,6 +145,7 @@ impl<M: OdeModel> ODE<M> {
             solver: OdeSolver::default(),
             rtol: RTOL,
             atol: ATOL,
+            max_steps: DEFAULT_MAX_STEPS_PER_OCCASION,
             cache: Some(PredictionCache::new(DEFAULT_CACHE_SIZE)),
         }
     }
@@ -195,6 +179,18 @@ impl<M: OdeModel> ODE<M> {
     pub fn with_tolerances(mut self, rtol: f64, atol: f64) -> Self {
         self.rtol = rtol;
         self.atol = atol;
+        self
+    }
+
+    /// Set the maximum number of accepted solver steps for one subject
+    /// occasion. The default is [`DEFAULT_MAX_STEPS_PER_OCCASION`].
+    ///
+    /// The limit stops a stalled or chattering trajectory, for example from
+    /// a discontinuous right-hand side, from running unbounded. Raise it for
+    /// very long occasions solved at tight tolerances. A run that finishes
+    /// gives the same predictions whatever the limit.
+    pub fn with_max_steps(mut self, max_steps: usize) -> Self {
+        self.max_steps = max_steps;
         self
     }
 
@@ -297,7 +293,7 @@ impl<M: OdeModel> ODE<M> {
             }
         };
 
-        let problem = OdeBuilder::<Matrix>::new()
+        let mut problem = OdeBuilder::<Matrix>::new()
             .atol(vec![self.atol])
             .rtol(self.rtol)
             .t0(0.0)
@@ -313,9 +309,8 @@ impl<M: OdeModel> ODE<M> {
                 x0,
                 time_origin,
             )?)?;
-        problem
-            .eqn
-            .configure_explicit_step_guard(accepted_step_limits_for_solver(&self.solver));
+        problem.ode_options.max_number_timesteps = self.max_steps;
+        problem.ode_options.max_nonlinear_solver_failures = MAX_NONLINEAR_SOLVER_FAILURES_PER_STEP;
 
         let run = OccasionRun {
             steps: &schedule.steps,

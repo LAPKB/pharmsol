@@ -401,6 +401,132 @@ fn handwritten_ode_estimate_predictions_uses_prediction_cache() {
     assert_eq!(first_calls, second_calls);
 }
 
+fn decaying_route_function(
+    x: &V,
+    _p: &V,
+    _t: f64,
+    dx: &mut V,
+    b: &V,
+    rateiv: &V,
+    _cov: &Covariates,
+) {
+    dx[0] = b[0] + rateiv[0] - 0.5 * x[0];
+}
+
+#[test]
+fn occasion_step_limit_defaults_to_ten_million() {
+    assert_eq!(DEFAULT_MAX_STEPS_PER_OCCASION, 10_000_000);
+    assert_eq!(simple_ode().max_steps, DEFAULT_MAX_STEPS_PER_OCCASION);
+    assert_eq!(simple_ode().with_max_steps(7).max_steps, 7);
+}
+
+#[test]
+fn with_max_steps_limits_accepted_steps_per_occasion() {
+    let decay = || {
+        ODE::new(
+            decaying_route_function,
+            zero_lag,
+            unit_fa,
+            zero_init,
+            state_output,
+        )
+        .with_nstates(1)
+        .with_ndrugs(1)
+        .with_nout(1)
+    };
+    let subject = Subject::builder("step_limit")
+        .bolus(0.0, 100.0, 0)
+        .observation(24.0, 0.0, 0)
+        .build();
+
+    for solver in [
+        OdeSolver::Bdf,
+        OdeSolver::Sdirk(SdirkTableau::TrBdf2),
+        OdeSolver::Sdirk(SdirkTableau::Esdirk34),
+        OdeSolver::ExplicitRk(ExplicitRkTableau::Tsit45),
+    ] {
+        decay()
+            .with_solver(solver.clone())
+            .predict(&subject, &crate::parameters::dense([]))
+            .unwrap_or_else(|error| panic!("{solver:?} with default limit: {error}"));
+
+        let error = decay()
+            .with_solver(solver.clone())
+            .with_max_steps(2)
+            .predict(&subject, &crate::parameters::dense([]))
+            .expect_err("two steps cannot reach t = 24");
+        let message = error.to_string();
+        assert!(
+            message.contains("limit of 2 solver steps"),
+            "{solver:?}: {message}"
+        );
+        assert!(message.contains("with_max_steps"), "{solver:?}: {message}");
+    }
+}
+
+// Log-saturable elimination into a second state that collects the
+// eliminated amount. `ln(1 + x)` is undefined below x = -1, so a Newton
+// iterate that overshoots past -1 makes the right-hand side NaN and the
+// nonlinear solve fails.
+fn log_elimination_function(
+    x: &V,
+    p: &V,
+    _t: f64,
+    dx: &mut V,
+    b: &V,
+    _rateiv: &V,
+    _cov: &Covariates,
+) {
+    let elimination = p[0] * x[0].ln_1p();
+    dx[0] = b[0] - elimination;
+    dx[1] = elimination;
+}
+
+fn eliminated_amount_output(x: &V, _p: &V, _t: f64, _cov: &Covariates, y: &mut V) {
+    y[0] = x[1];
+}
+
+#[test]
+fn implicit_step_recovers_from_more_than_ten_newton_failures() {
+    // Nothing happens before the dose at t = 1000, so the implicit solvers
+    // start the 24 h segment after it with a step of up to 24 h. At an
+    // elimination rate of 1e6 per hour that step needs more than ten Newton
+    // failures, each after the first cutting it by 0.3, before the iterates
+    // stay above x = -1. diffsol's default of 10 failures per step rejected
+    // it ("Newton solver failed 11 times"); diffsol 0.18 and
+    // MAX_NONLINEAR_SOLVER_FAILURES_PER_STEP accept it. TSIT45 is left out:
+    // it has no Newton solve, and this problem is far too stiff for it.
+    let subject = Subject::builder("newton_failures")
+        .observation(0.0, 0.0, 0)
+        .bolus(1000.0, 100.0, 0)
+        .observation(1024.0, 0.0, 0)
+        .build();
+
+    for solver in [
+        OdeSolver::Bdf,
+        OdeSolver::Sdirk(SdirkTableau::TrBdf2),
+        OdeSolver::Sdirk(SdirkTableau::Esdirk34),
+    ] {
+        let predictions = ODE::new(
+            log_elimination_function,
+            zero_lag,
+            unit_fa,
+            zero_init,
+            eliminated_amount_output,
+        )
+        .with_nstates(2)
+        .with_ndrugs(1)
+        .with_nout(1)
+        .with_solver(solver.clone())
+        .predict(&subject, &crate::parameters::dense([1.0e6]))
+        .unwrap_or_else(|error| panic!("{solver:?}: {error}"))
+        .flat_predictions();
+
+        // The whole dose has been eliminated by t = 1024.
+        assert_relative_eq!(predictions[1], 100.0, max_relative = 1e-6);
+    }
+}
+
 #[test]
 fn clones_with_other_solver_settings_do_not_share_cache_entries() {
     let ode = simple_ode();
@@ -496,8 +622,9 @@ fn ode_infusions_back_to_back_discontinuities_conserve_dose() {
 fn ode_infusions_accepted_stop_before_event_keeps_integrating() {
     // The infusion ends exactly one ULP after the observation at t = 10.
     // After landing on the observation stop the solver is already within
-    // diffsol's round-off of the end boundary, so `set_stop_time` reports
-    // `StopTimeAtCurrentTime`, which confirms the boundary is reached.
+    // diffsol's round-off of the end boundary. pharmsol detects that before
+    // calling `set_stop_time` (which would snap onto it since diffsol 0.19)
+    // and rebases, so the ULP to the boundary is integrated, not skipped.
     // The reached boundary is *before* the observation at
     // t = 20, so the event loop must keep integrating toward it; breaking
     // early would evaluate the observation with the state frozen at the
@@ -543,13 +670,76 @@ fn ode_infusions_accepted_stop_before_event_keeps_integrating() {
 }
 
 #[test]
+fn late_microsecond_infusions_deliver_their_dose() {
+    // Two back-to-back infusions of about a microsecond, 1e4 to 1e5 hours
+    // into an occasion. Their durations are a small multiple of diffsol's
+    // stop tolerance there, 100 eps |t|. diffsol snaps the state time onto a
+    // stop within that tolerance after an accepted step without integrating
+    // the difference, which lost up to 22% of the dose before the segment was
+    // moved to a local time origin at its start.
+    let k = 0.5;
+    for big_t in [1.0e4_f64, 1.0e5] {
+        let tolerance = 100.0 * f64::EPSILON * big_t;
+        for (k1, k2) in [(0.5, 1.2), (1.5, 1.33), (3.0, 2.5)] {
+            let (d1, d2) = (k1 * tolerance, k2 * tolerance);
+            let t_obs = big_t + 1.0;
+            let subject = Subject::builder("late_microsecond_infusions")
+                .observation(0.0, 0.0, 0)
+                .infusion(big_t, 100.0, 0, d1)
+                .infusion(big_t + d1, 100.0, 0, d2)
+                .observation(t_obs, 0.0, 0)
+                .build();
+            // Each infusion runs at 100 / d between its representable start
+            // and end times, so its delivered amount follows those times.
+            let exact: f64 = [(big_t, d1), (big_t + d1, d2)]
+                .iter()
+                .map(|&(start, duration)| {
+                    let end = start + duration;
+                    100.0 / duration / k
+                        * -(-k * (end - start)).exp_m1()
+                        * (-k * (t_obs - end)).exp()
+                })
+                .sum();
+
+            for solver in [
+                OdeSolver::Bdf,
+                OdeSolver::Sdirk(SdirkTableau::TrBdf2),
+                OdeSolver::Sdirk(SdirkTableau::Esdirk34),
+                OdeSolver::ExplicitRk(ExplicitRkTableau::Tsit45),
+            ] {
+                let predictions = ODE::new(
+                    decaying_route_function,
+                    zero_lag,
+                    unit_fa,
+                    zero_init,
+                    state_output,
+                )
+                .with_nstates(1)
+                .with_ndrugs(1)
+                .with_nout(1)
+                .with_solver(solver.clone())
+                .predict(&subject, &crate::parameters::dense([]))
+                .unwrap_or_else(|error| panic!("{solver:?}: {error}"))
+                .flat_predictions();
+                let relative_error = (predictions[1] - exact).abs() / exact;
+                assert!(
+                    relative_error < 1e-3,
+                    "{solver:?} at t = {big_t:e}, durations {k1} and {k2} tolerances: \
+                     relative error {relative_error:.3e}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn dense_observations_a_few_ulps_from_event_time_do_not_error() {
     // Regression test for the 0.28.5 event loop: dense prediction grids
     // built with floating-point accumulation (e.g. a `t += 0.05` grid over
     // 0..24) place requested times a few ULPs away from event times. Here
-    // the bolus at t = 12 meets observations ~16 ULPs on either side;
-    // `set_stop_time` reports `StopTimeAtCurrentTime` for those stops and
-    // the loop must treat them as reached instead of erroring.
+    // the bolus at t = 12 meets observations ~16 ULPs on either side.
+    // Those stops lie within diffsol's round-off of the state time; pharmsol
+    // rebases and integrates the few ULPs instead of erroring.
     let ulp = 12.0f64.next_up() - 12.0;
     let subject = Subject::builder("dense_grid_near_event")
         .bolus(0.0, 200.0, 0)
@@ -601,9 +791,11 @@ fn dense_observations_a_few_ulps_from_event_time_do_not_error() {
 // parameters hardcoded. A large infusion rate (1e9 over 1.25e-3 h) makes
 // the first Newton solve after every infusion boundary fail once with
 // diffsol's convergence heuristics and then recover via step-size
-// reduction; over a long horizon those individually recovered failures
-// accumulate in diffsol's absolute `number_of_nonlinear_solver_fails`
-// counter and blow up the run unless the boundary restart avoids them.
+// reduction. Up to diffsol 0.18 those recovered failures accumulated in a
+// cumulative 50-failure limit over the whole run. Since diffsol 0.19 the
+// limit applies per step (pharmsol sets it to
+// MAX_NONLINEAR_SOLVER_FAILURES_PER_STEP), so they no longer add up across
+// boundaries.
 fn hybrid_phage_diffeq(x: &V, _p: &V, _t: f64, dx: &mut V, _b: &V, rateiv: &V, _cov: &Covariates) {
     let eps = 1.0e-12_f64;
     let soft = |v: f64| 0.5 * (v + (v * v + eps * eps).sqrt());
@@ -680,10 +872,16 @@ fn run_hybrid_phage_infusions(subject: &Subject) -> Vec<f64> {
 #[test]
 fn ode_infusions_long_horizon_boundary_failures_do_not_accumulate() {
     // Exact finite-f64 reproduction of debug/dat.csv subject `1`: 103
-    // short infusions and 42 observations (with duplicates). Without
-    // boundary restarts, individually recovered Newton failures accumulate
-    // past diffsol's 50-failure limit. `build()` orders events by time, so
-    // the two tables reproduce the interleaved source schedule exactly.
+    // short infusions and 42 observations (with duplicates). This was a
+    // regression test for Newton failures adding up past diffsol 0.18's
+    // cumulative 50-failure limit. Since diffsol 0.19 the limit applies to
+    // each step instead (diffsol's default is 10; pharmsol sets
+    // MAX_NONLINEAR_SOLVER_FAILURES_PER_STEP), so the test now checks that
+    // this long, stiff, event-dense occasion finishes, and that it fits in
+    // pharmsol's per-occasion step budget,
+    // which is above diffsol's default of 5000 steps. `build()` orders
+    // events by time, so the two tables reproduce the interleaved source
+    // schedule exactly.
     const INFUSION_DURATION: f64 = 0.00125;
     const INFUSIONS: [(f64, f64); 103] = [
         (0.0, 1e+09),
