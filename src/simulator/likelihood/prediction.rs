@@ -90,12 +90,19 @@ impl Prediction {
     /// for non-parametric algorithms (NPAG, NPOD). For parametric algorithms
     /// (SAEM, FOCE), use [`crate::ResidualErrorModels`] directly.
     ///
+    /// # Unfitted outputs
+    /// An observation of an output that is not fitted, because its label has
+    /// no entry in `error_models` or its entry is
+    /// [`AssayErrorModel::None`](crate::AssayErrorModel::None), is predicted
+    /// but contributes nothing: its log-likelihood is zero, as for a missing
+    /// observation.
+    ///
     /// # Parameters
     /// - `error_models`: The error models to use for sigma calculation
     ///
     /// # Returns
-    /// The log-likelihood value, zero in the case of a missing observation
-    /// or an error if the likelihood is non-finite.
+    /// The log-likelihood value, zero for a missing observation or an output
+    /// that is not fitted, or an error if the likelihood is non-finite.
     ///
     /// # Example
     /// ```ignore
@@ -109,7 +116,11 @@ impl Prediction {
             None => return Ok(0.0),
         };
 
-        let sigma = error_models.sigma(self)?;
+        // Neither do observations of outputs that are not fitted.
+        let Some(error_model) = error_models.fitted_label(self.outeq.as_str()) else {
+            return Ok(0.0);
+        };
+        let sigma = error_model.sigma(self)?;
 
         let log_lik = match self.censoring {
             Censor::None => lognormpdf(obs, self.prediction, sigma),

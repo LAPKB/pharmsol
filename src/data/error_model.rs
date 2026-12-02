@@ -138,6 +138,15 @@ impl ErrorPoly {
 /// metadata declare no output names; their outputs are labeled by position
 /// (`"0"`, `"1"`, ...), like the observation labels resolved against them.
 ///
+/// An output is *fitted* when it has an error model other than
+/// [`AssayErrorModel::None`]. Observations of outputs that are not fitted,
+/// because they have no entry here or their entry is [`AssayErrorModel::None`],
+/// are still predicted and returned with the predictions, but contribute
+/// nothing to the likelihood. This lets a dataset keep observations of outputs
+/// that are not being fitted yet, such as a metabolite or an AUC output.
+/// Every label in the collection must still name an output the equation
+/// declares; an error model for an undeclared label is an error.
+///
 /// ```rust
 /// # use pharmsol::prelude::*;
 /// let mut error_models = AssayErrorModels::new()
@@ -261,6 +270,27 @@ impl AssayErrorModels {
             Some(AssayErrorModel::None) => Err(ErrorModelError::NoneErrorModel(label.to_string())),
             Some(model) => Ok(model),
         }
+    }
+
+    /// The error model that fits `label`, or `None` when the output is not
+    /// fitted (it has no error model, or its model is [AssayErrorModel::None]).
+    ///
+    /// Looks the label up as a `&str`, so the likelihood path never allocates.
+    #[inline]
+    pub(crate) fn fitted_label(&self, label: &str) -> Option<&AssayErrorModel> {
+        match self.models.get(label) {
+            None | Some(AssayErrorModel::None) => None,
+            Some(model) => Some(model),
+        }
+    }
+
+    /// Whether observations of this output label contribute to the likelihood.
+    ///
+    /// An output is fitted when it has an error model other than
+    /// [AssayErrorModel::None]. Observations of other outputs are predicted
+    /// but skipped in the likelihood.
+    pub fn is_fitted(&self, outeq: impl ToString) -> bool {
+        self.fitted_label(&outeq.to_string()).is_some()
     }
 
     /// [`Self::defined_label`] for any label-like value.
@@ -394,6 +424,10 @@ impl AssayErrorModels {
     /// This always uses the **observation** value to compute sigma, which is appropriate
     /// for non-parametric algorithms (NPAG, NPOD). For parametric algorithms (SAEM, FOCE),
     /// use [`crate::ResidualErrorModels`] instead, which computes sigma from the prediction.
+    ///
+    /// # Errors
+    /// Fails if the output is not fitted. [`Prediction::log_likelihood`] checks
+    /// [`Self::is_fitted`] first and skips such observations instead.
     #[inline]
     pub fn sigma(&self, prediction: &Prediction) -> Result<f64, ErrorModelError> {
         self.defined_label(prediction.outeq().as_str())?
@@ -482,6 +516,11 @@ pub enum AssayErrorModel {
         /// Error polynomial coefficients (c0, c1, c2, c3)
         poly: ErrorPoly,
     },
+    /// No error model: the output is not fitted.
+    ///
+    /// Observations of this output are still predicted, but contribute
+    /// nothing to the likelihood, as if the output had no entry in
+    /// [`AssayErrorModels`]. It has no polynomial or factor to read or optimize.
     #[default]
     None,
 }

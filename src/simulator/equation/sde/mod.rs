@@ -223,9 +223,14 @@ impl<M: SdeModel> SDE<M> {
                         );
                     }
 
-                    let error_models = mode
-                        .error_models()
-                        .filter(|_| run.log_likelihood > f64::NEG_INFINITY);
+                    // Observations of outputs that are not fitted leave the
+                    // likelihood and the particles as they are.
+                    let error_models = mode.error_models().filter(|error_models| {
+                        run.log_likelihood > f64::NEG_INFINITY
+                            && error_models
+                                .fitted_label(observation.outeq().as_str())
+                                .is_some()
+                    });
                     if let Some(error_models) = error_models {
                         let column = &run.predictions[first..];
                         match filter(column, error_models, &mut run.streams.next())? {

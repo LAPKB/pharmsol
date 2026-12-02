@@ -162,10 +162,11 @@ fn predictions_keep_their_output_label() -> Result<(), PharmsolError> {
 }
 
 #[test]
-fn an_observed_output_without_an_error_model_is_reported_by_label() -> Result<(), PharmsolError> {
+fn an_observed_output_with_a_none_error_model_is_not_fitted() -> Result<(), PharmsolError> {
     let ode = two_output_ode();
     let data = observed_data();
     let subject = &data.subjects()[0];
+    let parameters = parameters(&ode);
 
     // `effect` is observed, but explicitly has no error model.
     let mut error_models = AssayErrorModels::new()
@@ -175,14 +176,19 @@ fn an_observed_output_without_an_error_model_is_reported_by_label() -> Result<()
         )?
         .add("effect", AssayErrorModel::None)?;
 
-    let none_for_effect = |error: &ErrorModelError| matches!(error, ErrorModelError::NoneErrorModel(label) if label == "effect");
-
-    match ode.log_likelihood(subject, &parameters(&ode), &error_models) {
-        Err(PharmsolError::ErrorModelError(error)) if none_for_effect(&error) => {}
-        other => panic!("expected NoneErrorModel(`effect`), got {other:?}"),
-    }
+    // Its observations are skipped in the likelihood, as if it had no entry.
+    let cp_only = AssayErrorModels::new().add(
+        "cp",
+        AssayErrorModel::additive(ErrorPoly::new(1.0, 0.0, 0.0, 0.0), 0.5),
+    )?;
+    assert!(!error_models.is_fitted("effect"));
+    assert_eq!(
+        ode.log_likelihood(subject, &parameters, &error_models)?,
+        ode.log_likelihood(subject, &parameters, &cp_only)?,
+    );
 
     // An optimizer cannot read or move a factor that does not exist.
+    let none_for_effect = |error: &ErrorModelError| matches!(error, ErrorModelError::NoneErrorModel(label) if label == "effect");
     assert!(matches!(error_models.factor("effect"), Err(e) if none_for_effect(&e)));
     assert!(matches!(error_models.set_factor("effect", 1.0), Err(e) if none_for_effect(&e)));
     assert_eq!(error_models.factor("cp")?, 0.5);
