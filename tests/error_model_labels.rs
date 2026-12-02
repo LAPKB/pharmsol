@@ -176,22 +176,44 @@ fn an_observed_output_with_a_none_error_model_is_not_fitted() -> Result<(), Phar
         )?
         .add("effect", AssayErrorModel::None)?;
 
-    // Its observations are skipped in the likelihood, as if it had no entry.
-    let cp_only = AssayErrorModels::new().add(
-        "cp",
-        AssayErrorModel::additive(ErrorPoly::new(1.0, 0.0, 0.0, 0.0), 0.5),
-    )?;
+    // Its observations are predicted but skipped in the likelihood.
     assert!(!error_models.is_fitted("effect"));
-    assert_eq!(
-        ode.log_likelihood(subject, &parameters, &error_models)?,
-        ode.log_likelihood(subject, &parameters, &cp_only)?,
-    );
+    let with_none = ode.log_likelihood(subject, &parameters, &error_models)?;
+    let cp_only_data = Data::new(vec![Subject::builder("1")
+        .bolus(0.0, 100.0, "iv")
+        .observation(1.0, 4.0, "cp")
+        .observation(2.0, 3.5, "cp")
+        .build()]);
+    let cp_only = ode.log_likelihood(cp_only_data.subjects()[0], &parameters, &error_models)?;
+    assert!((with_none - cp_only).abs() <= 1e-6 * cp_only.abs());
 
     // An optimizer cannot read or move a factor that does not exist.
     let none_for_effect = |error: &ErrorModelError| matches!(error, ErrorModelError::NoneErrorModel(label) if label == "effect");
     assert!(matches!(error_models.factor("effect"), Err(e) if none_for_effect(&e)));
     assert!(matches!(error_models.set_factor("effect", 1.0), Err(e) if none_for_effect(&e)));
     assert_eq!(error_models.factor("cp")?, 0.5);
+    Ok(())
+}
+
+#[test]
+fn an_observed_output_without_an_error_model_is_reported_by_label() -> Result<(), PharmsolError> {
+    let ode = two_output_ode();
+    let data = observed_data();
+    let subject = &data.subjects()[0];
+
+    // `effect` is observed, but has no entry: it must be marked
+    // `AssayErrorModel::None` to be skipped, so a misspelled label cannot
+    // silently drop out of the fit.
+    let error_models = AssayErrorModels::new().add(
+        "cp",
+        AssayErrorModel::additive(ErrorPoly::new(1.0, 0.0, 0.0, 0.0), 0.5),
+    )?;
+
+    match ode.log_likelihood(subject, &parameters(&ode), &error_models) {
+        Err(PharmsolError::ErrorModelError(ErrorModelError::UnmodeledOutput(label)))
+            if label == "effect" => {}
+        other => panic!("expected UnmodeledOutput(`effect`), got {other:?}"),
+    }
     Ok(())
 }
 

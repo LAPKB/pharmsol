@@ -91,18 +91,23 @@ impl Prediction {
     /// (SAEM, FOCE), use [`crate::ResidualErrorModels`] directly.
     ///
     /// # Unfitted outputs
-    /// An observation of an output that is not fitted, because its label has
-    /// no entry in `error_models` or its entry is
-    /// [`AssayErrorModel::None`](crate::AssayErrorModel::None), is predicted
-    /// but contributes nothing: its log-likelihood is zero, as for a missing
-    /// observation.
+    /// An observation of an output marked
+    /// [`AssayErrorModel::None`](crate::AssayErrorModel::None) is predicted
+    /// but not fitted: its log-likelihood is zero, as for a missing
+    /// observation. An observation of an output with no entry in
+    /// `error_models` is an error.
     ///
     /// # Parameters
     /// - `error_models`: The error models to use for sigma calculation
     ///
     /// # Returns
     /// The log-likelihood value, zero for a missing observation or an output
-    /// that is not fitted, or an error if the likelihood is non-finite.
+    /// marked [`AssayErrorModel::None`](crate::AssayErrorModel::None).
+    ///
+    /// # Errors
+    /// [`ErrorModelError::UnmodeledOutput`](crate::data::error_model::ErrorModelError::UnmodeledOutput)
+    /// if the output has no error model, or
+    /// [`PharmsolError::NonFiniteLikelihood`] if the likelihood is non-finite.
     ///
     /// # Example
     /// ```ignore
@@ -116,8 +121,8 @@ impl Prediction {
             None => return Ok(0.0),
         };
 
-        // Neither do observations of outputs that are not fitted.
-        let Some(error_model) = error_models.fitted_label(self.outeq.as_str()) else {
+        // Neither do observations of outputs marked `AssayErrorModel::None`.
+        let Some(error_model) = error_models.scoring_model(self.outeq.as_str())? else {
             return Ok(0.0);
         };
         let sigma = error_model.sigma(self)?;

@@ -1,10 +1,11 @@
-//! Outputs without an assay error model are predicted but not fitted.
+//! Outputs marked [`AssayErrorModel::None`] are predicted but not fitted.
 //!
 //! A dataset can keep observations of outputs that are not being fitted, such
 //! as a metabolite that will be added later or an AUC output without an error
-//! polynomial. Those observations are still predicted and returned, but
-//! contribute nothing to the likelihood, whether the output has no entry in
-//! [`AssayErrorModels`] or its entry is [`AssayErrorModel::None`].
+//! polynomial. When the output is explicitly marked [`AssayErrorModel::None`],
+//! those observations are still predicted and returned, but contribute nothing
+//! to the likelihood. An observed output with no entry at all is an error, so a
+//! misspelled or renamed label cannot silently drop out of the fit.
 
 use approx::assert_relative_eq;
 use pharmsol::data::error_model::ErrorModelError;
@@ -112,8 +113,26 @@ fn cp_log_likelihood(predictions: &[Prediction]) -> f64 {
         .sum()
 }
 
+/// The error for an observed `auc` with no entry, which says how to fix it.
+fn assert_unmodeled_auc<T: std::fmt::Debug>(entry_point: &str, result: Result<T, PharmsolError>) {
+    match result {
+        Err(PharmsolError::ErrorModelError(error @ ErrorModelError::UnmodeledOutput(_))) => {
+            assert!(
+                matches!(&error, ErrorModelError::UnmodeledOutput(label) if label == "auc"),
+                "{entry_point}: wrong label in {error:?}"
+            );
+            let message = error.to_string();
+            assert!(
+                message.contains("`auc`") && message.contains("AssayErrorModel::None"),
+                "{entry_point}: the message must say how to fix it: {message}"
+            );
+        }
+        other => panic!("{entry_point}: expected UnmodeledOutput(`auc`), got {other:?}"),
+    }
+}
+
 #[test]
-fn unfitted_output_does_not_contribute_to_the_likelihood() -> Result<(), PharmsolError> {
+fn none_output_does_not_contribute_to_the_likelihood() -> Result<(), PharmsolError> {
     let ode = cp_auc_ode();
     let parameters = ode_parameters(&ode);
     let subject = subject(Some([30.0, 60.0]));
@@ -121,33 +140,32 @@ fn unfitted_output_does_not_contribute_to_the_likelihood() -> Result<(), Pharmso
     let expected = cp_log_likelihood(predictions.predictions());
     assert!(expected.is_finite());
 
-    for (name, error_models) in [("missing", cp_only()), ("None", auc_none())] {
-        assert!(error_models.is_fitted("cp"));
-        assert!(!error_models.is_fitted("auc"), "{name}: auc is not fitted");
+    let error_models = auc_none();
+    assert!(error_models.is_fitted("cp"));
+    assert!(!error_models.is_fitted("auc"));
 
-        let log_likelihood = ode.log_likelihood(&subject, &parameters, &error_models)?;
-        assert_relative_eq!(log_likelihood, expected, max_relative = 1e-12);
-        assert_eq!(predictions.log_likelihood(&error_models)?, log_likelihood);
+    let log_likelihood = ode.log_likelihood(&subject, &parameters, &error_models)?;
+    assert_relative_eq!(log_likelihood, expected, max_relative = 1e-12);
+    assert_eq!(predictions.log_likelihood(&error_models)?, log_likelihood);
 
-        // Each unfitted observation scores zero, like a missing observation.
-        for prediction in predictions.predictions() {
-            if prediction.outeq().as_str() == "auc" {
-                assert_eq!(prediction.log_likelihood(&error_models)?, 0.0);
-            }
+    // Each `None` observation scores zero, like a missing observation.
+    for prediction in predictions.predictions() {
+        if prediction.outeq().as_str() == "auc" {
+            assert_eq!(prediction.log_likelihood(&error_models)?, 0.0);
         }
-
-        // The likelihood matrix goes through the same path.
-        let support_points =
-            ndarray::Array2::from_shape_vec((1, 2), parameters.as_slice().to_vec()).unwrap();
-        let matrix = log_likelihood_matrix(
-            &ode,
-            &Data::new(vec![subject.clone()]),
-            &support_points,
-            &error_models,
-            false,
-        )?;
-        assert_eq!(matrix[[0, 0]], log_likelihood, "{name}: matrix");
     }
+
+    // The likelihood matrix goes through the same path.
+    let support_points =
+        ndarray::Array2::from_shape_vec((1, 2), parameters.as_slice().to_vec()).unwrap();
+    let matrix = log_likelihood_matrix(
+        &ode,
+        &Data::new(vec![subject.clone()]),
+        &support_points,
+        &error_models,
+        false,
+    )?;
+    assert_eq!(matrix[[0, 0]], log_likelihood);
 
     // The same as scoring a subject that never observed `auc`.
     let without_auc = ode.log_likelihood(&self::subject(None), &parameters, &cp_only())?;
@@ -157,11 +175,67 @@ fn unfitted_output_does_not_contribute_to_the_likelihood() -> Result<(), Pharmso
 }
 
 #[test]
-fn unfitted_output_is_still_predicted() -> Result<(), PharmsolError> {
+fn observed_output_without_an_entry_fails() -> Result<(), PharmsolError> {
     let ode = cp_auc_ode();
     let parameters = ode_parameters(&ode);
     let subject = subject(Some([30.0, 60.0]));
-    let (predictions, likelihood) = ode.simulate(&subject, &parameters, Some(&cp_only()))?;
+    let error_models = cp_only();
+    assert!(!error_models.is_fitted("auc"));
+
+    assert_unmodeled_auc(
+        "Equation::log_likelihood",
+        ode.log_likelihood(&subject, &parameters, &error_models),
+    );
+    let predictions = ode.predict(&subject, &parameters)?;
+    assert_unmodeled_auc(
+        "Predictions::log_likelihood",
+        predictions.log_likelihood(&error_models),
+    );
+    let auc = predictions
+        .predictions()
+        .iter()
+        .find(|prediction| prediction.outeq().as_str() == "auc")
+        .expect("auc is predicted");
+    assert_unmodeled_auc(
+        "Prediction::log_likelihood",
+        auc.log_likelihood(&error_models),
+    );
+    assert_unmodeled_auc(
+        "Equation::simulate",
+        ode.simulate(&subject, &parameters, Some(&error_models)),
+    );
+
+    let support_points =
+        ndarray::Array2::from_shape_vec((1, 2), parameters.as_slice().to_vec()).unwrap();
+    assert_unmodeled_auc(
+        "log_likelihood_matrix",
+        log_likelihood_matrix(
+            &ode,
+            &Data::new(vec![subject.clone()]),
+            &support_points,
+            &error_models,
+            false,
+        ),
+    );
+
+    // A missing *observation* of `auc` needs no error model.
+    let missing_auc = Subject::builder("1")
+        .bolus(0.0, 100.0, "iv")
+        .observation(1.0, 4.0, "cp")
+        .missing_observation(1.5, "auc")
+        .build();
+    assert!(ode
+        .log_likelihood(&missing_auc, &parameters, &error_models)?
+        .is_finite());
+    Ok(())
+}
+
+#[test]
+fn none_output_is_still_predicted() -> Result<(), PharmsolError> {
+    let ode = cp_auc_ode();
+    let parameters = ode_parameters(&ode);
+    let subject = subject(Some([30.0, 60.0]));
+    let (predictions, likelihood) = ode.simulate(&subject, &parameters, Some(&auc_none()))?;
     assert!(likelihood.is_some_and(|likelihood| likelihood > 0.0));
 
     let auc: Vec<(f64, f64)> = predictions
@@ -184,34 +258,22 @@ fn unfitted_output_is_still_predicted() -> Result<(), PharmsolError> {
 }
 
 #[test]
-fn sde_skips_unfitted_outputs() -> Result<(), PharmsolError> {
+fn sde_skips_none_outputs() -> Result<(), PharmsolError> {
     let sde = cp_auc_sde();
+    let subject_with_auc = subject(Some([30.0, 60.0]));
 
     // Without diffusion the particle filter reduces to the deterministic
     // likelihood of the `cp` observations alone.
     let deterministic = sde_parameters(&sde, 0.0);
-    let subject_with_auc = subject(Some([30.0, 60.0]));
     let expected = sde.log_likelihood(&self::subject(None), &deterministic, &cp_only())?;
-    for error_models in [cp_only(), auc_none()] {
-        let log_likelihood =
-            sde.log_likelihood(&subject_with_auc, &deterministic, &error_models)?;
-        assert_relative_eq!(log_likelihood, expected, max_relative = 1e-5);
-    }
+    let log_likelihood = sde.log_likelihood(&subject_with_auc, &deterministic, &auc_none())?;
+    assert_relative_eq!(log_likelihood, expected, max_relative = 1e-5);
 
-    // With diffusion, a missing entry and `None` give the same particle
-    // filter estimate.
+    // With diffusion, `auc` observations far from every particle cost nothing
+    // while `auc` is `None`, and a lot once it is fitted.
     let stochastic = sde_parameters(&sde, 0.1);
-    let reference = sde.log_likelihood(&subject_with_auc, &stochastic, &cp_only())?;
-    assert!(reference.is_finite());
-    assert_eq!(
-        sde.log_likelihood(&subject_with_auc, &stochastic, &auc_none())?,
-        reference
-    );
-
-    // `auc` observations far from every particle cost nothing while `auc` is
-    // not fitted, and a lot once it is.
     let far_auc = subject(Some([1.0e6, 2.0e6]));
-    let unfitted = sde.log_likelihood(&far_auc, &stochastic, &cp_only())?;
+    let unfitted = sde.log_likelihood(&far_auc, &stochastic, &auc_none())?;
     assert!(unfitted.is_finite());
     let auc_fitted = cp_only()
         .add("auc", cp_error_model())
@@ -231,7 +293,25 @@ fn sde_skips_unfitted_outputs() -> Result<(), PharmsolError> {
         .count();
     assert_eq!(auc, 2);
     assert_eq!(mean.len(), 5);
-    assert!(predictions.log_likelihood(&cp_only())?.is_finite());
+    assert!(predictions.log_likelihood(&auc_none())?.is_finite());
+    Ok(())
+}
+
+#[test]
+fn sde_observed_output_without_an_entry_fails() -> Result<(), PharmsolError> {
+    let sde = cp_auc_sde();
+    let subject = subject(Some([30.0, 60.0]));
+    let parameters = sde_parameters(&sde, 0.1);
+
+    assert_unmodeled_auc(
+        "SDE::log_likelihood",
+        sde.log_likelihood(&subject, &parameters, &cp_only()),
+    );
+    assert_unmodeled_auc(
+        "SDE predictions",
+        sde.predict(&subject, &parameters)?
+            .log_likelihood(&cp_only()),
+    );
     Ok(())
 }
 
@@ -240,7 +320,7 @@ fn error_model_for_undeclared_output_still_fails() {
     let ode = cp_auc_ode();
     let sde = cp_auc_sde();
     let subject = subject(Some([30.0, 60.0]));
-    let error_models = cp_only()
+    let error_models = auc_none()
         .add("metabolite", cp_error_model())
         .expect("metabolite error model");
 
