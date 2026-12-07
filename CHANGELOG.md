@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.31.0](https://github.com/LAPKB/pharmsol/compare/pharmsol-v0.30.0...pharmsol-v0.31.0) - 2026-12-07
+
+### Added
+
+- [**breaking**] skip outputs marked AssayErrorModel::None in the likelihood ([#415](https://github.com/LAPKB/pharmsol/pull/415))
+
 ## [0.30.0](https://github.com/LAPKB/pharmsol/compare/pharmsol-v0.29.4...pharmsol-v0.30.0) - 2026-12-02
 
 ### Added
