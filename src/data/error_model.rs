@@ -138,6 +138,16 @@ impl ErrorPoly {
 /// metadata declare no output names; their outputs are labeled by position
 /// (`"0"`, `"1"`, ...), like the observation labels resolved against them.
 ///
+/// Every observed output needs an entry. To keep observations of an output
+/// that is not being fitted, such as a metabolite that will be added later or
+/// an AUC output, mark it [`AssayErrorModel::None`]: its observations are still
+/// predicted and returned with the predictions, but contribute nothing to the
+/// likelihood. An observed output with no entry at all fails the likelihood
+/// with [`ErrorModelError::UnmodeledOutput`], so a misspelled or renamed label
+/// cannot silently drop out of the fit. Every label in the collection must
+/// also name an output the equation declares; an error model for an
+/// undeclared label is an error.
+///
 /// ```rust
 /// # use pharmsol::prelude::*;
 /// let mut error_models = AssayErrorModels::new()
@@ -261,6 +271,37 @@ impl AssayErrorModels {
             Some(AssayErrorModel::None) => Err(ErrorModelError::NoneErrorModel(label.to_string())),
             Some(model) => Ok(model),
         }
+    }
+
+    /// The error model that scores observations of `label`.
+    ///
+    /// `Ok(None)` when the output is marked [AssayErrorModel::None]: it is
+    /// predicted but not fitted.
+    ///
+    /// Looks the label up as a `&str`, so the likelihood path never allocates.
+    ///
+    /// # Errors
+    /// [ErrorModelError::UnmodeledOutput] if the label has no entry.
+    #[inline]
+    pub(crate) fn scoring_model(
+        &self,
+        label: &str,
+    ) -> Result<Option<&AssayErrorModel>, ErrorModelError> {
+        match self.models.get(label) {
+            None => Err(ErrorModelError::UnmodeledOutput(label.to_string())),
+            Some(AssayErrorModel::None) => Ok(None),
+            Some(model) => Ok(Some(model)),
+        }
+    }
+
+    /// Whether observations of this output label contribute to the likelihood.
+    ///
+    /// `true` when the output has an error model other than
+    /// [AssayErrorModel::None]. `false` for an output marked
+    /// [AssayErrorModel::None], which is predicted but not fitted, and for a
+    /// label with no entry, whose observations fail the likelihood.
+    pub fn is_fitted(&self, outeq: impl ToString) -> bool {
+        matches!(self.scoring_model(&outeq.to_string()), Ok(Some(_)))
     }
 
     /// [`Self::defined_label`] for any label-like value.
@@ -394,6 +435,11 @@ impl AssayErrorModels {
     /// This always uses the **observation** value to compute sigma, which is appropriate
     /// for non-parametric algorithms (NPAG, NPOD). For parametric algorithms (SAEM, FOCE),
     /// use [`crate::ResidualErrorModels`] instead, which computes sigma from the prediction.
+    ///
+    /// # Errors
+    /// Fails if the output has no error model or is [AssayErrorModel::None].
+    /// [`Prediction::log_likelihood`] skips observations of outputs marked
+    /// [AssayErrorModel::None] instead.
     #[inline]
     pub fn sigma(&self, prediction: &Prediction) -> Result<f64, ErrorModelError> {
         self.defined_label(prediction.outeq().as_str())?
@@ -482,6 +528,13 @@ pub enum AssayErrorModel {
         /// Error polynomial coefficients (c0, c1, c2, c3)
         poly: ErrorPoly,
     },
+    /// No error model: the output is predicted but not fitted.
+    ///
+    /// Observations of this output are still predicted and returned with the
+    /// predictions, but contribute nothing to the likelihood. Use it to keep
+    /// observations of an output that is not being fitted; an observed output
+    /// with no entry in [`AssayErrorModels`] fails the likelihood instead.
+    /// It has no polynomial or factor to read or optimize.
     #[default]
     None,
 }
@@ -837,6 +890,8 @@ pub enum ErrorModelError {
     MissingErrorModel,
     #[error("The error model for output `{0}` is of type ErrorModel::None")]
     NoneErrorModel(String),
+    #[error("no assay error model for output `{0}`; add one, or mark it `AssayErrorModel::None` to predict it without fitting it")]
+    UnmodeledOutput(String),
     #[error("The prediction does not have an observation associated with it")]
     MissingObservation,
 }

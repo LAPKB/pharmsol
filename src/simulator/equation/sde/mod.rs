@@ -223,9 +223,17 @@ impl<M: SdeModel> SDE<M> {
                         );
                     }
 
-                    let error_models = mode
-                        .error_models()
-                        .filter(|_| run.log_likelihood > f64::NEG_INFINITY);
+                    // Observations of outputs marked `AssayErrorModel::None`
+                    // leave the likelihood and the particles as they are. An
+                    // output with no entry goes on to the filter, which
+                    // reports it.
+                    let error_models = mode.error_models().filter(|error_models| {
+                        run.log_likelihood > f64::NEG_INFINITY
+                            && !matches!(
+                                error_models.scoring_model(observation.outeq().as_str()),
+                                Ok(None)
+                            )
+                    });
                     if let Some(error_models) = error_models {
                         let column = &run.predictions[first..];
                         match filter(column, error_models, &mut run.streams.next())? {
