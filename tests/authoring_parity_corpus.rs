@@ -76,6 +76,22 @@ out(2) = central / v ~ continuous()
 out(11) = central / v ~ continuous()
 "#;
 
+const ODE_CONDITIONAL_OUTPUT_ORDER_DSL: &str = r#"
+name = conditional_output_order
+kind = ode
+
+params = ke, v
+states = central
+outputs = 1, 2, 3, 4
+
+dx(central) = infusion(iv) - ke * central
+
+out(1) = central / v
+out(2) = if (central > 1.0) central / v else 0.0
+out(3) = if (central > 2.0) 1.0 else if (central > 1.0) 2.0 else 3.0
+out(4) = central
+"#;
+
 const ODE_NUMERIC_ROUTE_LABELS_AUTHORING_DSL: &str = r#"
 name = authoring_prefixed_numeric_routes
 kind = ode
@@ -1170,6 +1186,21 @@ fn ode_dsl_declared_output_order_controls_dense_indices_for_multi_digit_labels()
             },
         ]
     );
+}
+
+#[test]
+fn ode_dsl_declared_output_order_controls_dense_indices_for_conditional_outputs() {
+    let dsl_view = dsl_metadata_view(ODE_CONDITIONAL_OUTPUT_ORDER_DSL);
+
+    let expected = ["1", "2", "3", "4"]
+        .iter()
+        .enumerate()
+        .map(|(index, name)| NamedIndex {
+            name: name.to_string(),
+            index,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(dsl_view.outputs, expected);
 }
 
 #[test]
