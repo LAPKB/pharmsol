@@ -6,7 +6,8 @@
 //! All functions operate in log-space for numerical stability.
 
 use crate::ErrorModelError;
-use statrs::distribution::{ContinuousCDF, Normal};
+use statrs::distribution::Normal;
+use statrs::function::erf::erfc;
 
 // ln(2π) = ln(2) + ln(π) ≈ 1.8378770664093453
 pub(crate) const LOG_2PI: f64 = 1.8378770664093453_f64;
@@ -33,6 +34,23 @@ pub fn lognormpdf(obs: f64, pred: f64, sigma: f64) -> f64 {
     -0.5 * LOG_2PI - sigma.ln() - (diff * diff) / (2.0 * sigma * sigma)
 }
 
+/// Log probability to the left of `z` under a standard normal distribution.
+fn log_standard_normal_cdf(z: f64) -> f64 {
+    let x = z * std::f64::consts::FRAC_1_SQRT_2;
+    if z >= 0.0 {
+        return (-0.5 * erfc(x)).ln_1p();
+    }
+    if z > -32.0 {
+        return (0.5 * erfc(-x)).ln();
+    }
+    // Normal left-tail expansion in standardized units. The first omitted
+    // relative term is 10395/|z|^12, below 1e-14 at the switch.
+    let inv_sq = (1.0 / z).powi(2);
+    let correction =
+        inv_sq * (-1.0 + inv_sq * (3.0 + inv_sq * (-15.0 + inv_sq * (105.0 - 945.0 * inv_sq))));
+    (-0.5 * z) * z - 0.5 * LOG_2PI - (-z).ln() + correction.ln_1p()
+}
+
 /// Log of the cumulative distribution function of the normal distribution.
 ///
 /// Used for BLOQ (below limit of quantification) observations where the
@@ -47,26 +65,11 @@ pub fn lognormpdf(obs: f64, pred: f64, sigma: f64) -> f64 {
 /// The log of the CDF value, or an error if numerical issues occur
 ///
 /// # Numerical Stability
-/// For extremely small CDF values (z < -37), uses an asymptotic approximation
-/// to avoid underflow to zero.
-#[inline(always)]
+/// Evaluate the standardized log CDF directly, including its far-left tail.
+#[inline]
 pub fn lognormcdf(obs: f64, pred: f64, sigma: f64) -> Result<f64, ErrorModelError> {
-    let norm = Normal::new(pred, sigma).map_err(|_| ErrorModelError::NegativeSigma)?;
-    let cdf = norm.cdf(obs);
-    if cdf <= 0.0 {
-        // For extremely small CDF values, use an approximation
-        // log(Φ(x)) ≈ log(φ(x)) - log(-x) for large negative x
-        // where x = (obs - pred) / sigma
-        let z = (obs - pred) / sigma;
-        if z < -37.0 {
-            // Below this, cdf is essentially 0, use asymptotic approximation
-            Ok(lognormpdf(obs, pred, sigma) - z.abs().ln())
-        } else {
-            Err(ErrorModelError::NegativeSigma) // Indicates numerical issue
-        }
-    } else {
-        Ok(cdf.ln())
-    }
+    Normal::new(pred, sigma).map_err(|_| ErrorModelError::NegativeSigma)?;
+    Ok(log_standard_normal_cdf((obs - pred) / sigma))
 }
 
 /// Log of the survival function (1 - CDF) of the normal distribution.
@@ -83,28 +86,48 @@ pub fn lognormcdf(obs: f64, pred: f64, sigma: f64) -> Result<f64, ErrorModelErro
 /// The log of the survival function value, or an error if numerical issues occur
 ///
 /// # Numerical Stability
-/// For extremely small survival function values (z > 37), uses an asymptotic
-/// approximation to avoid underflow to zero.
-#[inline(always)]
+/// Evaluate the upper tail by reflection about the mean.
+#[inline]
 pub fn lognormccdf(obs: f64, pred: f64, sigma: f64) -> Result<f64, ErrorModelError> {
-    let norm = Normal::new(pred, sigma).map_err(|_| ErrorModelError::NegativeSigma)?;
-    let sf = 1.0 - norm.cdf(obs);
-    if sf <= 0.0 {
-        let z = (obs - pred) / sigma;
-        if z > 37.0 {
-            // Use asymptotic approximation for upper tail
-            Ok(lognormpdf(obs, pred, sigma) - z.ln())
-        } else {
-            Err(ErrorModelError::NegativeSigma)
-        }
-    } else {
-        Ok(sf.ln())
-    }
+    lognormcdf(-obs, -pred, sigma)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn censored_tails_match_reference_across_concentration_scales() {
+        // Standard normal log probabilities from R's pnorm(log.p = TRUE).
+        for (z, expected) in [
+            (8.0, -35.01343715991455),
+            (12.0, -75.4106730015688),
+            (32.0, -516.3856486257254),
+            (40.0, -804.6084420137538),
+        ] {
+            for sigma in [0.25, 1.0, 2.0] {
+                let mean = 3.0 * sigma;
+                let below = lognormcdf(mean - z * sigma, mean, sigma).unwrap();
+                let above = lognormccdf(mean + z * sigma, mean, sigma).unwrap();
+                assert!(
+                    (below - expected).abs() < 1e-9,
+                    "lower tail at {z} SD: {below}"
+                );
+                assert!(
+                    (above - expected).abs() < 1e-9,
+                    "upper tail at {z} SD: {above}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn censored_log_probabilities_near_one_retain_the_small_tail() {
+        let expected = -1.776482112077679e-33;
+        for actual in [lognormcdf(12.0, 0.0, 1.0), lognormccdf(-12.0, 0.0, 1.0)] {
+            assert!((actual.unwrap() / expected - 1.0).abs() < 1e-9);
+        }
+    }
 
     #[test]
     fn test_lognormpdf_standard_normal() {
