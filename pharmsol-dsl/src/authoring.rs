@@ -2384,12 +2384,16 @@ fn join_covariate_spans(items: &[CovariateDecl]) -> Span {
         .unwrap_or_else(|| Span::empty(0))
 }
 
+/// The output an authoring output statement assigns. `out(x) = if c then a
+/// else b` is lowered to an `if` statement assigning `x` in each branch, so it
+/// is named by its branches.
 fn output_statement_name(statement: &Stmt) -> Option<&str> {
     match &statement.kind {
         StmtKind::Assign(assign) => match &assign.target.kind {
             AssignTargetKind::Name(name) => Some(name.text.as_str()),
             _ => None,
         },
+        StmtKind::If(if_stmt) => if_stmt.then_branch.iter().find_map(output_statement_name),
         _ => None,
     }
 }
