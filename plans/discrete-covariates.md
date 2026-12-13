@@ -108,7 +108,8 @@ impl Covariate {
 ```
 
 Rules:
-- `add_observation` and `update_observation` reject non-finite times for both kinds, and reject a value of the other kind (`KindMismatch`).
+- `add_observation` and `update_observation` reject non-finite times for both kinds, and reject a value of the other kind (`KindMismatch { name, time, expected, found }`).
+- `level_at` rejects a non-finite time (`NonFiniteTime`), and an empty categorical series gives `NoObservations { name }`. The numeric `interpolate` keeps `MissingSegments` for an empty series.
 - Reading a categorical uses `partition_point` over `steps`, with no allocation:
   - Before the first observation, the first level is back-filled (as the numeric clamp does).
   - At a knot, the new level applies.
@@ -116,7 +117,12 @@ Rules:
 - ODE helpers: the categorical arm returns the times where the label changes, as breakpoints and discontinuities. This applies to every categorical covariate, declared or not, because a handwritten RHS can read any of them. To keep text columns that no model reads out of the solver, use `PmetricsReadOptions::ignore`.
 - `Covariate::into_categorical(self) -> Result<Self, CovariateError>` converts a numeric series whose values are all integers into labels through `canonical_label`. It is for programmatic users who hold 0/1 data.
 - Hash: the numeric arm writes the same bytes as today. The categorical arm writes a distinct tag, then time bits and label bytes. Labels are hashed, codes never are. Numeric cache keys and SDE seeds stay identical.
-- `Covariates` gains `level_at`, `values_at(t)` and `categorical::<T>(name, t)`. `to_hashmap` is deprecated and returns `Err(NotNumeric)` on categoricals.
+- `Covariates` gains:
+  - `level_at(&self, name: &str, t: f64) -> Result<&Level, CovariateError>`, which returns `UnknownCovariate { name }` when no covariate has that name;
+  - `values_at(&self, t: f64) -> Result<BTreeMap<&str, CovariateValueRef<'_>>, CovariateError>`, which returns the first read error;
+  - `categorical::<T>(name, t)` (P4).
+- `to_hashmap` is deprecated and returns `Err(NotNumeric)` on categoricals.
+- `Covariates::update_observation` on a missing name returns `Ok(false)`, but still checks the time and a label.
 - The planned `debug_assert` on `add_covariate` key and name is dropped, because the existing test `covariate_key_and_name_may_differ_by_ascii_case` depends on them differing.
 
 ### 2.3 Ingestion
@@ -297,9 +303,13 @@ This lands **before** model-side categorical access, as its own changelogged PR,
 | Stage | Type (all `#[non_exhaustive]`) | New variants |
 |---|---|---|
 | Declaration | `LevelSetError`, `ModelMetadataError` | `Duplicate`, `CaseCollision`, `InvalidLevel`, `CategoricalInterpolation` |
-| Mutation | `CovariateError` | `KindMismatch`, `InvalidLevel`, `NonFiniteTime`, `NotNumeric`, `NotCategorical` |
+| Mutation and reads | `CovariateError` | `KindMismatch`, `InvalidLevel`, `NonFiniteTime`, `NotNumeric`, `NotCategorical`, `UnknownCovariate`, `NoObservations` |
 | Ingestion | `DataError` | `InvalidCovariateValue`, `MixedCovariateColumn`, `MixedCovariateKinds` |
 | Check | `CovariateError` | `MissingDeclared`, `UnknownLevel`, `NonIntegerCode` (from `into_categorical`) |
+
+`UnknownCovariate` and `MissingDeclared` are distinct and must stay so:
+- `UnknownCovariate { name }` (P3) is a read through the `Covariates` API of a name the collection does not hold. No model is involved.
+- `MissingDeclared` (P4) is a model check: the model declares a covariate that the subject's data lacks. It carries the declaration context (and, from `check_data`, the subject id), so P4 must add it as its own variant and not reuse `UnknownCovariate`.
 
 Policies:
 - An unknown level is always an error.

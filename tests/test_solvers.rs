@@ -16,6 +16,7 @@ fn subject() -> Subject {
         .observation(14.0, 0.0, "cp")
         .observation(24.0, 0.0, "cp")
         .build()
+        .unwrap()
 }
 
 fn one_cpt(solver: OdeSolver) -> equation::ODE {

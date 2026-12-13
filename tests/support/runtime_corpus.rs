@@ -231,6 +231,7 @@ impl CorpusCase {
                     .missing_observation(7.0, "cp")
                     .missing_observation(9.0, "cp")
                     .build()
+                    .unwrap()
             }
             Self::OdeFull => {
                 model
@@ -274,6 +275,7 @@ impl CorpusCase {
                     .covariate("renal", 0.0, 95.0)
                     .covariate("renal", 8.0, 72.0)
                     .build()
+                    .unwrap()
             }
             Self::Analytical => {
                 model
@@ -291,6 +293,7 @@ impl CorpusCase {
                     .missing_observation(2.0, "cp")
                     .missing_observation(4.0, "cp")
                     .build()
+                    .unwrap()
             }
             Self::AnalyticalFull => {
                 model
@@ -334,6 +337,7 @@ impl CorpusCase {
                     .covariate("renal", 0.0, 95.0)
                     .covariate("renal", 8.0, 72.0)
                     .build()
+                    .unwrap()
             }
             Self::Sde => {
                 model
@@ -352,6 +356,7 @@ impl CorpusCase {
                     .missing_observation(2.0, "cp")
                     .missing_observation(4.0, "cp")
                     .build()
+                    .unwrap()
             }
         };
 
@@ -605,7 +610,8 @@ fn reference_ode_predictions() -> Result<SubjectPredictions, Box<dyn Error>> {
         .missing_observation(6.0, "cp")
         .missing_observation(7.0, "cp")
         .missing_observation(9.0, "cp")
-        .build();
+        .build()
+        .unwrap();
     let parameters = Parameters::with_model(
         &model,
         [
@@ -782,7 +788,8 @@ fn reference_ode_full_predictions() -> Result<SubjectPredictions, Box<dyn Error>
         .covariate("wt", 8.0, 74.0)
         .covariate("renal", 0.0, 95.0)
         .covariate("renal", 8.0, 72.0)
-        .build();
+        .build()
+        .unwrap();
     let parameters = Parameters::with_model(
         &model,
         [
@@ -846,7 +853,8 @@ fn reference_analytical_predictions() -> Result<SubjectPredictions, Box<dyn Erro
         .missing_observation(1.0, "cp")
         .missing_observation(2.0, "cp")
         .missing_observation(4.0, "cp")
-        .build();
+        .build()
+        .unwrap();
     let parameters = Parameters::with_model(
         &model,
         [
@@ -944,7 +952,8 @@ fn reference_analytical_full_predictions() -> Result<SubjectPredictions, Box<dyn
         .covariate("wt", 8.0, 74.0)
         .covariate("renal", 0.0, 95.0)
         .covariate("renal", 8.0, 72.0)
-        .build();
+        .build()
+        .unwrap();
     let parameters = Parameters::with_model(
         &model,
         [
@@ -1021,7 +1030,8 @@ fn reference_sde_predictions() -> Result<Array2<Prediction>, Box<dyn Error>> {
         .missing_observation(1.0, "cp")
         .missing_observation(2.0, "cp")
         .missing_observation(4.0, "cp")
-        .build();
+        .build()
+        .unwrap();
     let parameters = Parameters::with_model(
         &model,
         [

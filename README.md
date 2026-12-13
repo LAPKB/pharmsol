@@ -51,7 +51,8 @@ let subject = Subject::builder("patient_001")
     .missing_observation(2.0, "cp")
     .missing_observation(4.0, "cp")
     .covariate("wt", 0.0, 75.0)
-    .build();
+    .build()
+    .unwrap();
 
 let parameters = Parameters::with_model(
     &analytical,
@@ -131,7 +132,8 @@ let subject = Subject::builder("patient_001")
     .observation(2.0, 8.0, "cp")
     .observation(4.0, 4.0, "cp")
     .observation(8.0, 2.0, "cp")
-    .build();
+    .build()
+    .unwrap();
 
 let result = subject.nca(&NCAOptions::default()).expect("NCA failed");
 

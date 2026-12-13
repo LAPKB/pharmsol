@@ -44,7 +44,8 @@
 //!     .missing_observation(0.5, "cp")
 //!     .missing_observation(1.0, "cp")
 //!     .missing_observation(2.0, "cp")
-//!     .build();
+//!     .build()
+//!     .unwrap();
 //!
 //! let parameters = Parameters::with_model(&model, [("ke", 1.2), ("v", 50.0)])
 //!     .expect("valid named parameters");
@@ -392,6 +393,7 @@ out(cp) = central / v ~ continuous()
             .missing_observation(7.0, "cp")
             .missing_observation(9.0, "cp")
             .build()
+            .unwrap()
     }
 
     fn subject_values(predictions: &RuntimePredictions) -> Vec<f64> {
@@ -434,6 +436,7 @@ out(cp) = central / v ~ continuous()
             .missing_observation(0.5, "cp")
             .missing_observation(1.5, "cp")
             .build()
+            .unwrap()
     }
 
     fn prefixed_route_subject() -> Subject {
@@ -443,6 +446,7 @@ out(cp) = central / v ~ continuous()
             .missing_observation(0.5, "cp")
             .missing_observation(1.5, "cp")
             .build()
+            .unwrap()
     }
 
     fn shared_numeric_route_output_subject() -> Subject {
@@ -451,6 +455,7 @@ out(cp) = central / v ~ continuous()
             .missing_observation(0.5, "1")
             .missing_observation(1.5, "1")
             .build()
+            .unwrap()
     }
 
     fn prefixed_output_subject() -> Subject {
@@ -458,6 +463,7 @@ out(cp) = central / v ~ continuous()
             .infusion(0.0, 120.0, "1", 1.0)
             .missing_observation(0.5, "outeq_1")
             .build()
+            .unwrap()
     }
 
     fn mismatched_route_kind_subject() -> Subject {
@@ -465,6 +471,7 @@ out(cp) = central / v ~ continuous()
             .infusion(0.0, 120.0, "10", 1.0)
             .missing_observation(0.5, "cp")
             .build()
+            .unwrap()
     }
 
     fn assert_unknown_output_label(
@@ -589,22 +596,26 @@ out(cp) = central / v ~ continuous()
             .covariate("wt", 0.0, 70.0)
             .bolus(0.0, 120.0, "oral")
             .missing_observation(1.0, "cp")
-            .build();
+            .build()
+            .unwrap();
         let natural_infusion = Subject::builder("ode")
             .covariate("wt", 0.0, 70.0)
             .infusion(0.0, 60.0, "iv", 2.0)
             .missing_observation(1.0, "cp")
-            .build();
+            .build()
+            .unwrap();
         let cross_bolus = Subject::builder("ode")
             .covariate("wt", 0.0, 70.0)
             .bolus(0.0, 120.0, "iv")
             .missing_observation(1.0, "cp")
-            .build();
+            .build()
+            .unwrap();
         let cross_infusion = Subject::builder("ode")
             .covariate("wt", 0.0, 70.0)
             .infusion(0.0, 60.0, "oral", 2.0)
             .missing_observation(1.0, "cp")
-            .build();
+            .build()
+            .unwrap();
 
         jit.predict(&natural_bolus, &support)
             .expect("bolus oral resolves on kindless route");
@@ -731,7 +742,8 @@ out(cp) = central / v ~ continuous()
         let subject = Subject::builder("runtime-undeclared-numeric-output")
             .infusion(0.0, 100.0, "iv", 1.0)
             .missing_observation(0.5, "10")
-            .build();
+            .build()
+            .unwrap();
 
         assert_unknown_output_label(&jit, &subject, &support, "10");
     }
@@ -747,7 +759,8 @@ out(cp) = central / v ~ continuous()
         let subject = Subject::builder("runtime-undeclared-numeric-input")
             .bolus(0.0, 100.0, "10")
             .missing_observation(0.5, "cp")
-            .build();
+            .build()
+            .unwrap();
 
         assert_unknown_input_label(&jit, &subject, &support, "10");
     }

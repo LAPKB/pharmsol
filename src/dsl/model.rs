@@ -15,7 +15,7 @@ use pharmsol_dsl::{
 use super::artifact::RuntimeArtifact;
 use super::model_info::{RuntimeModelInfo, RuntimeStateInfo};
 use crate::{
-    data::Covariates,
+    data::{CovariateError, Covariates},
     simulator::{
         equation::{
             analytical::kernel_function, Analytical, AnalyticalModel, Model, OdeModel, SdeModel,
@@ -488,7 +488,14 @@ impl JitModel {
         self.check_len("route", routes.len(), self.info.route_len)?;
         for covariate in &self.info.covariates {
             ws.covariates[covariate.index] = match cov.get_covariate(&covariate.name) {
-                Some(values) => values.interpolate(time).unwrap_or(f64::NAN),
+                Some(values) => match values.interpolate(time) {
+                    Ok(value) => value,
+                    // An empty numeric series keeps the earlier NaN.
+                    Err(CovariateError::MissingSegments) => f64::NAN,
+                    // A categorical series has no numeric value; fail loudly
+                    // rather than feed NaN into the model.
+                    Err(error) => return Err(error.into()),
+                },
                 None => f64::NAN,
             };
         }
@@ -1383,6 +1390,7 @@ mod tests {
             .bolus(0.0, 100.0, "oral")
             .missing_observation(0.5, "cp")
             .build()
+            .unwrap()
     }
 
     #[test]
@@ -1549,7 +1557,9 @@ mod tests {
         .expect("analytical model builds")
         .with_cache_capacity(1);
         // DummyArtifact panics if a function is called, so any real solve fails the test.
-        let subject = Subject::builder("runtime_cached_analytical").build();
+        let subject = Subject::builder("runtime_cached_analytical")
+            .build()
+            .unwrap();
         let support_point = [0.2, 20.0];
         let expected = SubjectPredictions::default();
         model

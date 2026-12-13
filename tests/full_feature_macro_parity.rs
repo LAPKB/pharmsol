@@ -210,6 +210,7 @@ fn build_ode_subject() -> Subject {
         .covariate("renal", 0.0, 95.0)
         .covariate("renal", 8.0, 72.0)
         .build()
+        .unwrap()
 }
 
 fn macro_analytical_model() -> equation::Analytical {
@@ -344,6 +345,7 @@ fn build_analytical_subject() -> Subject {
         .covariate("renal", 0.0, 95.0)
         .covariate("renal", 8.0, 72.0)
         .build()
+        .unwrap()
 }
 
 #[test]

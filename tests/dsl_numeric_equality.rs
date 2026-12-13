@@ -27,7 +27,8 @@ fn output_value(model: &CompiledRuntimeModel, drug: f64, output: &str) -> f64 {
     let subject = Subject::builder("numeric-equality")
         .covariate("drug", 0.0, drug)
         .missing_observation(0.0, output)
-        .build();
+        .build()
+        .unwrap();
 
     model
         .predict(&subject, &parameters)

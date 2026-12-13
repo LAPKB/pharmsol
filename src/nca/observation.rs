@@ -430,7 +430,8 @@ mod tests {
             .observation(2.0, 8.0, 0)
             .observation(4.0, 4.0, 0)
             .observation(8.0, 2.0, 0)
-            .build();
+            .build()
+            .unwrap();
 
         let occasion = &subject.occasions()[0];
         let profile =
@@ -451,7 +452,8 @@ mod tests {
             .observation(2.0, 8.0, 0)
             .observation(4.0, 4.0, 0)
             .observation(8.0, 2.0, 0)
-            .build();
+            .build()
+            .unwrap();
         let occ = &subject.occasions()[0];
         let profile =
             ObservationProfile::from_occasion(occ, &"0".into(), &BLQRule::Exclude).unwrap();
@@ -502,7 +504,8 @@ mod tests {
             .observation(2.0, 8.0, 0)
             .observation(4.0, 4.0, 0)
             .observation(8.0, 1.0, 0)
-            .build();
+            .build()
+            .unwrap();
         let occ = &subject.occasions()[0];
         let profile =
             ObservationProfile::from_occasion(occ, &"0".into(), &BLQRule::Exclude).unwrap();
@@ -598,7 +601,8 @@ mod tests {
             .observation(4.0, 4.0, 0)
             .observation(8.0, 2.0, 0)
             .observation(12.0, 1.0, 0)
-            .build();
+            .build()
+            .unwrap();
 
         let occasion = &subject.occasions()[0];
         let profile =
@@ -617,7 +621,8 @@ mod tests {
             .observation(2.0, 8.0, 0)
             .observation(4.0, 4.0, 0)
             .observation(8.0, 2.0, 0)
-            .build();
+            .build()
+            .unwrap();
         let occ = &subject.occasions()[0];
         let profile =
             ObservationProfile::from_occasion(occ, &"0".into(), &BLQRule::Exclude).unwrap();
@@ -635,7 +640,8 @@ mod tests {
             .observation(0.0, 0.0, 0)
             .observation(2.0, 10.0, 0)
             .observation(4.0, 6.0, 0)
-            .build();
+            .build()
+            .unwrap();
         let occ = &subject.occasions()[0];
         let profile =
             ObservationProfile::from_occasion(occ, &"0".into(), &BLQRule::Exclude).unwrap();
@@ -652,7 +658,8 @@ mod tests {
             .observation(2.0, 8.0, 0)
             .observation(4.0, 4.0, 0)
             .observation(8.0, 2.0, 0)
-            .build();
+            .build()
+            .unwrap();
         let occ = &subject.occasions()[0];
         let profile =
             ObservationProfile::from_occasion(occ, &"0".into(), &BLQRule::Exclude).unwrap();

@@ -310,6 +310,7 @@ mod tests {
             .bolus(0.0, 100.0, "iv")
             .missing_observation(1.0, "cp")
             .build()
+            .unwrap()
     }
 
     #[test]

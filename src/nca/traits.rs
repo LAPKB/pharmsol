@@ -74,7 +74,8 @@ impl SubjectNCAResult {
 ///     .observation(1.0, 10.0, 0)
 ///     .observation(2.0, 8.0, 0)
 ///     .observation(4.0, 4.0, 0)
-///     .build();
+///     .build()
+///     .unwrap();
 ///
 /// // Single-occasion (the common case)
 /// let result = subject.nca(&NCAOptions::default())?;

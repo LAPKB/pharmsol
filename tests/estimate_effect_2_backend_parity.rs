@@ -20,6 +20,7 @@ fn subject() -> Subject {
     Subject::builder("estimate_effect_2_backend_parity")
         .missing_observation(0.0, "cp")
         .build()
+        .unwrap()
 }
 
 fn prediction(model: &CompiledRuntimeModel, parameters: &Parameters) -> f64 {

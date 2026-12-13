@@ -63,7 +63,8 @@ fn main() {
         .missing_observation(14.0, "cp")
         .missing_observation(16.0, "cp")
         .missing_observation(24.0, "cp")
-        .build();
+        .build()
+        .unwrap();
 
     let parameters = Parameters::with_model(
         &bdf,

@@ -26,6 +26,7 @@ fn route_policy_subject() -> Subject {
         .infusion(0.0, 100.0, "iv", 1.0)
         .observation(1.0, 0.0, "cp")
         .build()
+        .unwrap()
 }
 
 fn explicit_route_function(
@@ -295,7 +296,8 @@ fn handwritten_ode_metadata_resolves_numeric_labels_by_exact_name() {
     let numeric = Subject::builder("numeric")
         .infusion(0.0, 100.0, "1", 1.0)
         .observation(1.0, 0.0, "1")
-        .build();
+        .build()
+        .unwrap();
     let prediction = ode
         .simulate(&numeric, &crate::parameters::dense([]), None)
         .expect("numeric labels should resolve by exact name")
@@ -309,11 +311,13 @@ fn handwritten_ode_metadata_resolves_numeric_labels_by_exact_name() {
         Subject::builder("prefixed_input")
             .infusion(0.0, 100.0, "input_1", 1.0)
             .observation(1.0, 0.0, "1")
-            .build(),
+            .build()
+            .unwrap(),
         Subject::builder("prefixed_output")
             .infusion(0.0, 100.0, "1", 1.0)
             .observation(1.0, 0.0, "outeq_1")
-            .build(),
+            .build()
+            .unwrap(),
     ] {
         assert!(ode
             .simulate(&prefixed, &crate::parameters::dense([]), None)
@@ -352,7 +356,8 @@ fn handwritten_ode_runs_init_for_each_occasion() {
         .observation(0.0, 0.0, 0)
         .reset()
         .observation(0.0, 0.0, 0)
-        .build();
+        .build()
+        .unwrap();
 
     let predictions = ode
         .predict(&subject, &crate::parameters::dense([]))
@@ -384,7 +389,8 @@ fn handwritten_ode_estimate_predictions_uses_prediction_cache() {
     let subject = Subject::builder("cached_predictions")
         .bolus(0.0, 100.0, 0)
         .observation(1.0, 0.0, 0)
-        .build();
+        .build()
+        .unwrap();
 
     let first = ode
         .predict(&subject, &crate::parameters::dense([]))
@@ -437,7 +443,8 @@ fn with_max_steps_limits_accepted_steps_per_occasion() {
     let subject = Subject::builder("step_limit")
         .bolus(0.0, 100.0, 0)
         .observation(24.0, 0.0, 0)
-        .build();
+        .build()
+        .unwrap();
 
     for solver in [
         OdeSolver::Bdf,
@@ -500,7 +507,8 @@ fn implicit_step_recovers_from_more_than_ten_newton_failures() {
         .observation(0.0, 0.0, 0)
         .bolus(1000.0, 100.0, 0)
         .observation(1024.0, 0.0, 0)
-        .build();
+        .build()
+        .unwrap();
 
     for solver in [
         OdeSolver::Bdf,
@@ -549,7 +557,8 @@ fn ode_infusions_short_dose_conserved_after_infusion() {
     let subject = Subject::builder("short_infusion")
         .infusion(0.0, 100.0, "iv", 0.1)
         .observation(0.5, 0.0, "cp")
-        .build();
+        .build()
+        .unwrap();
 
     let predictions = run_infusions(&subject, OdeSolver::Bdf);
 
@@ -562,7 +571,8 @@ fn ode_infusions_observation_at_infusion_end_uses_active_left_rate() {
         .infusion(0.0, 100.0, "iv", 0.1)
         .observation(0.1, 0.0, "cp")
         .observation(0.5, 0.0, "cp")
-        .build();
+        .build()
+        .unwrap();
 
     let predictions = run_infusions(&subject, OdeSolver::Bdf);
 
@@ -577,7 +587,8 @@ fn ode_infusions_dose_conservation_with_multiple_solvers() {
     let subject = Subject::builder("short_infusion_multi_solver")
         .infusion(0.0, 100.0, "iv", 0.01)
         .observation(0.01, 0.0, "cp")
-        .build();
+        .build()
+        .unwrap();
 
     let solvers = [
         (OdeSolver::Bdf, "Bdf"),
@@ -598,7 +609,8 @@ fn ode_infusions_delayed_short_dose_with_bdf() {
         .observation(0.0, 0.0, "cp")
         .infusion(0.5, 100.0, "iv", 0.01)
         .observation(0.52, 0.0, "cp")
-        .build();
+        .build()
+        .unwrap();
 
     let predictions = run_infusions(&subject, OdeSolver::Bdf);
 
@@ -611,7 +623,8 @@ fn ode_infusions_back_to_back_discontinuities_conserve_dose() {
         .infusion(0.0, 100.0, "iv", 0.5)
         .infusion(0.5, 100.0, "iv", 0.5)
         .observation(1.0, 0.0, "cp")
-        .build();
+        .build()
+        .unwrap();
 
     let predictions = run_infusions(&subject, OdeSolver::Bdf);
 
@@ -633,7 +646,8 @@ fn ode_infusions_accepted_stop_before_event_keeps_integrating() {
         .infusion(5.0, 100.0, "iv", 10.0_f64.next_up() - 5.0)
         .observation(10.0, 0.0, "cp")
         .observation(20.0, 0.0, "cp")
-        .build();
+        .build()
+        .unwrap();
 
     let ode = ODE::new(
         |x: &V, _p: &V, _t: f64, dx: &mut V, _b: &V, rateiv: &V, _cov: &Covariates| {
@@ -688,7 +702,8 @@ fn late_microsecond_infusions_deliver_their_dose() {
                 .infusion(big_t, 100.0, 0, d1)
                 .infusion(big_t + d1, 100.0, 0, d2)
                 .observation(t_obs, 0.0, 0)
-                .build();
+                .build()
+                .unwrap();
             // Each infusion runs at 100 / d between its representable start
             // and end times, so its delivered amount follows those times.
             let exact: f64 = [(big_t, d1), (big_t + d1, d2)]
@@ -748,7 +763,8 @@ fn dense_observations_a_few_ulps_from_event_time_do_not_error() {
         .missing_observation(12.0 - 16.0 * ulp, "cp")
         .missing_observation(12.0 + 16.0 * ulp, "cp")
         .missing_observation(24.0, "cp")
-        .build();
+        .build()
+        .unwrap();
 
     let solvers = [
         (OdeSolver::Bdf, "Bdf"),
@@ -1040,7 +1056,7 @@ fn ode_infusions_long_horizon_boundary_failures_do_not_accumulate() {
     for time in OBSERVATION_TIMES {
         builder = builder.missing_observation(time, "cp");
     }
-    let subject = builder.build();
+    let subject = builder.build().unwrap();
 
     let predictions = run_hybrid_phage_infusions(&subject);
 
@@ -1080,7 +1096,8 @@ fn changing_the_model_starts_a_fresh_cache() {
     let subject = Subject::builder("model_swap")
         .bolus(0.0, 100.0, 0)
         .observation(1.0, 0.0, 0)
-        .build();
+        .build()
+        .unwrap();
     let parameters = crate::parameters::dense([]);
 
     base.predict(&subject, &parameters).unwrap();

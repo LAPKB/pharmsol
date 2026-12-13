@@ -73,11 +73,12 @@
 //!     .observation(1.0, 12.3, "cp")
 //!     .missing_observation(2.0, "cp")
 //!     .covariate("weight", 0.0, 70.0)
-//!     .build();
+//!     .build()?;
 //!
 //! let data = Data::new(vec![subject]);
 //!
 //! assert_eq!(data.subjects().len(), 1);
+//! # Ok::<(), PharmsolError>(())
 //! ```
 
 pub mod auc;

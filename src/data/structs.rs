@@ -24,12 +24,14 @@ pub(crate) type ObservedSeries = (Vec<f64>, Vec<f64>, Vec<Censor>);
 /// let subject1 = Subject::builder("patient_001")
 ///     .bolus(0.0, 100.0, 0)
 ///     .observation(1.0, 5.0, 0)
-///     .build();
+///     .build()
+///     .unwrap();
 ///     
 /// let subject2 = Subject::builder("patient_002")
 ///     .bolus(0.0, 120.0, 0)
 ///     .observation(1.0, 6.0, 0)
-///     .build();
+///     .build()
+///     .unwrap();
 ///     
 /// // Create dataset with multiple subjects
 /// let mut data = Data::new(vec![subject1]);
@@ -38,6 +40,13 @@ pub(crate) type ObservedSeries = (Vec<f64>, Vec<f64>, Vec<Censor>);
 /// // Filter data
 /// let filtered = data.filter_include(&["patient_001".to_string()]);
 /// ```
+///
+/// # Serialization
+///
+/// Deserialization needs a self-describing format such as JSON, because a
+/// covariate observation may hold a number or a categorical label. This
+/// applies to all-numeric data too: formats that are not self-describing,
+/// such as bincode, cannot read a [Data] value.
 #[derive(Serialize, Deserialize, Debug, Clone, Default)]
 pub struct Data {
     subjects: Vec<Subject>,
@@ -391,6 +400,10 @@ impl From<Subject> for Data {
 ///
 /// A [Subject] represents a single individual with one or more occasions of data,
 /// each containing events (doses, observations) and covariates.
+///
+/// # Serialization
+///
+/// Deserialization needs a self-describing format such as JSON, as for [Data].
 #[derive(Serialize, Debug, Deserialize, Clone)]
 pub struct Subject {
     id: String,
@@ -619,6 +632,10 @@ impl<'a> IntoIterator for &'a mut Subject {
 /// An [Occasion] represents a distinct period of data collection for a subject,
 /// such as a hospital visit or dosing regimen. It contains events (doses, observations)
 /// and time-varying covariates.
+///
+/// # Serialization
+///
+/// Deserialization needs a self-describing format such as JSON, as for [Data].
 #[derive(Serialize, Debug, Deserialize, Clone)]
 pub struct Occasion {
     pub(crate) events: Vec<Event>,
@@ -900,7 +917,8 @@ impl Occasion {
     ///     .bolus(0.0, 50.0, 0)
     ///     .bolus(0.0, 50.0, 0)
     ///     .observation(1.0, 10.0, 0)
-    ///     .build();
+    ///     .build()
+    ///     .unwrap();
     ///
     /// let occasion = &subject.occasions()[0];
     /// assert_eq!(occasion.total_dose(), 100.0);
@@ -1178,7 +1196,8 @@ mod tests {
             .infusion(6.0, 120.0, 2, 2.0)
             .covariate("age", 0.0, 31.0)
             .covariate("weight", 0.0, 75.0)
-            .build();
+            .build()
+            .unwrap();
 
         let subject2 = Subject::builder("subject2")
             .observation(1.5, 15.0, 1)
@@ -1192,7 +1211,8 @@ mod tests {
             .infusion(6.5, 130.0, 2, 2.5)
             .covariate("age", 0.0, 26.0)
             .covariate("weight", 0.0, 68.0)
-            .build();
+            .build()
+            .unwrap();
 
         Data::new(vec![subject1, subject2])
     }
@@ -1221,7 +1241,8 @@ mod tests {
             .infusion(3.0, 100.0, 1, 1.0)
             .covariate("age", 0.0, 30.0)
             .covariate("weight", 0.0, 70.0)
-            .build();
+            .build()
+            .unwrap();
         data.add_subject(new_subject);
         assert_eq!(data.len(), 3);
         assert_eq!(data.subjects()[2].id(), "subject3");
@@ -1472,7 +1493,8 @@ mod tests {
             .bolus(2.0, 50.0, 1)
             .reset()
             .observation(3.0, 20.0, 1)
-            .build();
+            .build()
+            .unwrap();
 
         let mut count = 0;
         for occasion in subject.iter() {
@@ -1664,7 +1686,8 @@ mod tests {
             .missing_observation(0.0, 1)
             .missing_observation(1.0, 1)
             .missing_observation(3.0, 1)
-            .build();
+            .build()
+            .unwrap();
 
         // Verify initial setup
         assert_eq!(subject.id(), "test_subject");
@@ -1749,7 +1772,8 @@ mod tests {
         let s = Subject::builder("s1")
             .bolus(0.0, 100.0, 0)
             .observation(1.0, 5.0, 0)
-            .build();
+            .build()
+            .unwrap();
         assert_eq!(s.hash(), s.hash());
     }
 
@@ -1758,11 +1782,13 @@ mod tests {
         let a = Subject::builder("a")
             .bolus(0.0, 100.0, 0)
             .observation(1.0, 5.0, 0)
-            .build();
+            .build()
+            .unwrap();
         let b = Subject::builder("b")
             .bolus(0.0, 100.0, 0)
             .observation(1.0, 5.0, 0)
-            .build();
+            .build()
+            .unwrap();
         assert_ne!(a.hash(), b.hash());
     }
 
@@ -1771,11 +1797,13 @@ mod tests {
         let a = Subject::builder("s1")
             .bolus(0.0, 100.0, 0)
             .observation(1.0, 5.0, 0)
-            .build();
+            .build()
+            .unwrap();
         let b = Subject::builder("s1")
             .bolus(0.0, 200.0, 0) // different amount
             .observation(1.0, 5.0, 0)
-            .build();
+            .build()
+            .unwrap();
         assert_ne!(a.hash(), b.hash());
     }
 
@@ -1784,7 +1812,8 @@ mod tests {
         let mut subject = Subject::builder("s1")
             .bolus(0.0, 100.0, 0)
             .observation(1.0, 5.0, 0)
-            .build();
+            .build()
+            .unwrap();
         let before = subject.hash();
 
         subject.occasions_mut()[0].add_bolus(2.0, 50.0, 0);
@@ -1802,10 +1831,11 @@ mod tests {
     #[test]
     fn hash_differs_by_censoring_and_error_poly() {
         let base = || Subject::builder("s1").bolus(0.0, 100.0, 0);
-        let plain = base().observation(1.0, 5.0, 0).build();
+        let plain = base().observation(1.0, 5.0, 0).build().unwrap();
         let censored = base()
             .censored_observation(1.0, 5.0, 0, Censor::BLOQ)
-            .build();
+            .build()
+            .unwrap();
         let with_poly = base()
             .observation_with_error(
                 1.0,
@@ -1814,7 +1844,8 @@ mod tests {
                 ErrorPoly::new(0.1, 0.2, 0.0, 0.0),
                 Censor::None,
             )
-            .build();
+            .build()
+            .unwrap();
         let other_poly = base()
             .observation_with_error(
                 1.0,
@@ -1823,7 +1854,8 @@ mod tests {
                 ErrorPoly::new(0.1, 0.3, 0.0, 0.0),
                 Censor::None,
             )
-            .build();
+            .build()
+            .unwrap();
         assert_ne!(plain.hash(), censored.hash());
         assert_ne!(plain.hash(), with_poly.hash());
         assert_ne!(with_poly.hash(), other_poly.hash());
@@ -1836,13 +1868,15 @@ mod tests {
             .infusion(1.0, 50.0, 0, 0.5)
             .covariate("wt", 0.0, 70.0)
             .observation(2.0, 5.0, 0)
-            .build();
+            .build()
+            .unwrap();
         let b = Subject::builder("s1")
             .bolus(0.0, 100.0, 0)
             .infusion(1.0, 50.0, 0, 0.5)
             .covariate("wt", 0.0, 70.0)
             .observation(2.0, 5.0, 0)
-            .build();
+            .build()
+            .unwrap();
         assert_eq!(a.hash(), b.hash());
     }
 
@@ -1852,7 +1886,8 @@ mod tests {
         let subject = Subject::builder("s1")
             .bolus(0.0, 100.0, 0)
             .observation(0.0, 5.0, 0)
-            .build();
+            .build()
+            .unwrap();
         let data = Data::from(subject);
 
         let expanded = data.expand(1.0, 3.0);
@@ -1881,7 +1916,8 @@ mod tests {
             .reset()
             .bolus(10.0, 100.0, 0)
             .observation(10.0, 5.0, 0)
-            .build();
+            .build()
+            .unwrap();
         let data = Data::from(subject);
 
         let expanded = data.expand(5.0, 0.0);
@@ -1921,7 +1957,8 @@ mod tests {
             .bolus(-24.0, 100.0, 0)
             .observation(-0.5, 5.0, 0)
             .bolus(0.0, 100.0, 0)
-            .build();
+            .build()
+            .unwrap();
         let data = Data::from(subject);
 
         let expanded = data.expand(0.5, 12.0);
@@ -1954,7 +1991,8 @@ mod tests {
         let subject = Subject::builder("s1")
             .bolus(0.0, 100.0, 0)
             .observation(-0.5, 5.0, 0)
-            .build();
+            .build()
+            .unwrap();
         let data = Data::from(subject);
 
         let expanded = data.expand(1.0, 2.0);
@@ -1970,7 +2008,8 @@ mod tests {
             .bolus(-23.3, 100.0, 0)
             .bolus(0.0, 100.0, 0)
             .observation(1.0, 5.0, 0)
-            .build();
+            .build()
+            .unwrap();
         let data = Data::from(subject);
 
         let expanded = data.expand(0.5, 1.0);
@@ -1992,7 +2031,8 @@ mod tests {
         let subject = Subject::builder("s1")
             .observation(-0.5, 5.0, 0)
             .observation(12.0, 3.0, 0)
-            .build();
+            .build()
+            .unwrap();
         let data = Data::from(subject);
 
         let expanded = data.expand(1.0, 3.0);
@@ -2007,7 +2047,8 @@ mod tests {
         let subject = Subject::builder("s1")
             .bolus(-10.0, 100.0, 0)
             .observation(-9.0, 5.0, 0)
-            .build();
+            .build()
+            .unwrap();
         let data = Data::from(subject);
 
         let expanded = data.expand(1.0, 2.0);
@@ -2023,7 +2064,8 @@ mod tests {
             .bolus(first_dose, 100.0, 0)
             .bolus(0.0, 100.0, 0)
             .observation(1.0, 5.0, 0)
-            .build();
+            .build()
+            .unwrap();
         let expanded = Data::from(subject).expand(0.5, 1.0);
         sorted_obs_times(&expanded.subjects()[0].occasions()[0])
     }

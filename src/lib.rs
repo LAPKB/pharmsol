@@ -45,7 +45,7 @@
 //!     .infusion(0.0, 500.0, "iv", 0.5)
 //!     .missing_observation(0.5, "cp")
 //!     .missing_observation(1.0, "cp")
-//!     .build();
+//!     .build()?;
 //!
 //! let parameters = Parameters::with_model(&model, [("ke", 1.022), ("v", 194.0)])
 //!     .expect("valid named parameters");
@@ -315,9 +315,10 @@ pub mod __macro_support {
 /// let subject = Subject::builder("patient_001")
 ///     .infusion(0.0, 100.0, "iv", 1.0)
 ///     .missing_observation(1.0, "cp")
-///     .build();
+///     .build()?;
 ///
 /// assert_eq!(subject.id(), "patient_001");
+/// # Ok::<(), PharmsolError>(())
 /// ```
 pub mod prelude {
 

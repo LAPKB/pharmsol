@@ -103,7 +103,7 @@ fn subject_with_bolus_history() -> Subject {
     for time in OBSERVATION_TIMES {
         builder = builder.missing_observation(time, "1");
     }
-    builder.build()
+    builder.build().unwrap()
 }
 
 fn subject_with_crushed_endpoint_step() -> Subject {
@@ -114,7 +114,7 @@ fn subject_with_crushed_endpoint_step() -> Subject {
     for time in CRUSHED_STOP_OBSERVATION_TIMES {
         builder = builder.missing_observation(time, "1");
     }
-    builder.build()
+    builder.build().unwrap()
 }
 
 fn subject_with_lagged_absolute_stop_roundoff() -> Subject {
@@ -125,7 +125,7 @@ fn subject_with_lagged_absolute_stop_roundoff() -> Subject {
     for time in LAGGED_STOP_OBSERVATION_TIMES {
         builder = builder.missing_observation(time, "1");
     }
-    builder.build()
+    builder.build().unwrap()
 }
 
 fn closure_model(solver: OdeSolver) -> equation::ODE {
@@ -319,6 +319,7 @@ fn infusion_boundary_subject() -> Subject {
         .missing_observation(10.0, "cp")
         .missing_observation(20.0, "cp")
         .build()
+        .unwrap()
 }
 
 fn stepped_infusion_boundary_subject() -> Subject {
@@ -326,7 +327,7 @@ fn stepped_infusion_boundary_subject() -> Subject {
     for time in OBSERVATION_TIMES.into_iter().filter(|time| *time < 12.0) {
         builder = builder.missing_observation(time, "cp");
     }
-    builder.missing_observation(20.0, "cp").build()
+    builder.missing_observation(20.0, "cp").build().unwrap()
 }
 
 fn closure_infusion_model(solver: OdeSolver) -> equation::ODE {
@@ -468,6 +469,7 @@ fn material_short_infusion_subject() -> Subject {
         .infusion(1.0, 100.0, "1", 1.0_f64.next_up() - 1.0)
         .missing_observation(2.0, "cp")
         .build()
+        .unwrap()
 }
 
 fn material_short_infusion_expected() -> f64 {
@@ -685,7 +687,8 @@ fn assert_runtime_close_gaps(backend: &str, compiled: &CompiledRuntimeModel) {
             let subject = Subject::builder(&subject_id)
                 .missing_observation(start, "cp")
                 .missing_observation(stop, "cp")
-                .build();
+                .build()
+                .unwrap();
             let model = configured_runtime_ode(compiled, solver.clone());
             let result = match &model {
                 CompiledRuntimeModel::Ode(model) => model.predict(&subject, &[rate]),
@@ -738,7 +741,8 @@ fn assert_runtime_large_initial_times_absolute_time(
             let subject = Subject::builder(format!("{backend}-absolute-time-{case_name}"))
                 .missing_observation(start, "cp")
                 .missing_observation(stop, "cp")
-                .build();
+                .build()
+                .unwrap();
             let model = configured_runtime_ode(compiled, solver.clone());
             let result = match &model {
                 CompiledRuntimeModel::Ode(model) => model.predict(&subject, &[rate]),
@@ -784,7 +788,8 @@ fn assert_runtime_rebase_after_large_event(backend: &str, compiled: &CompiledRun
         .missing_observation(stop, "cp")
         .missing_observation(center, "callback")
         .missing_observation(stop, "callback")
-        .build();
+        .build()
+        .unwrap();
     let mut failures = Vec::new();
 
     for (solver_name, solver) in solver_cases() {
@@ -845,7 +850,8 @@ fn runtime_locf_subject() -> Subject {
         .covariate("cov_rate", 5.0, 2.0)
         .missing_observation(0.0, "cp")
         .missing_observation(10.0, "cp")
-        .build();
+        .build()
+        .unwrap();
     for occasion in subject.occasions_mut() {
         assert!(occasion
             .covariates_mut()
@@ -908,7 +914,8 @@ fn jit_runs_user_init_before_each_occasion() -> Result<(), Box<dyn std::error::E
         .reset()
         .bolus(0.0, 0.0, "1")
         .missing_observation(0.0, "cp")
-        .build();
+        .build()
+        .unwrap();
     let predictions = match compiled {
         CompiledRuntimeModel::Ode(model) => model.predict(&subject, &[])?,
         _ => unreachable!("expected an ODE model"),
@@ -933,7 +940,8 @@ fn jit_applies_derived_bioavailability() -> Result<(), Box<dyn std::error::Error
     let subject = Subject::builder("derived-fa")
         .bolus(0.0, 2.0, "1")
         .missing_observation(1.0, "cp")
-        .build();
+        .build()
+        .unwrap();
     let predictions = match compiled {
         CompiledRuntimeModel::Ode(model) => model.predict(&subject, &[3.0])?,
         _ => unreachable!("expected an ODE model"),

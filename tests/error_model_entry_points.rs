@@ -20,6 +20,7 @@ fn subject() -> Subject {
         .observation(1.0, 4.0, "cp")
         .observation(2.0, 3.5, "cp")
         .build()
+        .unwrap()
 }
 
 const PARAMETERS: [(&str, f64); 2] = [("ke", 0.2), ("v", 20.0)];
@@ -264,7 +265,8 @@ fn equations_without_metadata_accept_only_existing_output_numbers() -> Result<()
     let subject = Subject::builder("1")
         .infusion(0.0, 100.0, 0, 1.0)
         .observation(1.0, 4.0, 0)
-        .build();
+        .build()
+        .unwrap();
     let parameters = [0.2, 20.0];
     let error_model = AssayErrorModel::additive(ErrorPoly::new(1.0, 0.1, 0.0, 0.0), 0.5);
 

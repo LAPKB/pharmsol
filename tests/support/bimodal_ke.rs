@@ -28,7 +28,7 @@ fn subject_for_indices(route_index: usize, output_index: usize) -> Subject {
     for time in OBSERVATION_TIMES {
         builder = builder.missing_observation(time, output_index);
     }
-    builder.build()
+    builder.build().unwrap()
 }
 
 fn subject_for_labels(route_label: &str, output_label: &str) -> Subject {
@@ -36,7 +36,7 @@ fn subject_for_labels(route_label: &str, output_label: &str) -> Subject {
     for time in OBSERVATION_TIMES {
         builder = builder.missing_observation(time, output_label);
     }
-    builder.build()
+    builder.build().unwrap()
 }
 
 pub fn subject() -> Subject {

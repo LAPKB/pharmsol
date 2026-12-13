@@ -49,6 +49,7 @@ fn subject(oral: &str, iv: &str) -> Subject {
         .missing_observation(7.0, "cp")
         .missing_observation(8.0, "cp")
         .build()
+        .unwrap()
 }
 
 fn predictions(

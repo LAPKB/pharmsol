@@ -34,7 +34,8 @@ fn observed_data() -> Data {
         .observation(2.0, 3.5, "cp")
         .observation(1.0, 8.0, "effect")
         .observation(2.0, 7.0, "effect")
-        .build();
+        .build()
+        .unwrap();
     Data::new(vec![subject])
 }
 
@@ -183,7 +184,8 @@ fn an_observed_output_with_a_none_error_model_is_not_fitted() -> Result<(), Phar
         .bolus(0.0, 100.0, "iv")
         .observation(1.0, 4.0, "cp")
         .observation(2.0, 3.5, "cp")
-        .build()]);
+        .build()
+        .unwrap()]);
     let cp_only = ode.log_likelihood(cp_only_data.subjects()[0], &parameters, &error_models)?;
     assert!((with_none - cp_only).abs() <= 1e-6 * cp_only.abs());
 

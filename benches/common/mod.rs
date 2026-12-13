@@ -99,7 +99,7 @@ fn build_subject(workload: Workload, id: String, offset: f64) -> Subject {
             }
         }
     }
-    builder.build()
+    builder.build().unwrap()
 }
 
 /// Single subject with observations — used for log-likelihood benches.

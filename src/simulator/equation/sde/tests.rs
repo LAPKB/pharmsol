@@ -107,7 +107,8 @@ fn handwritten_sde_metadata_resolves_numeric_labels_by_exact_name() {
     let numeric = Subject::builder("numeric")
         .infusion(0.0, 100.0, "1", 1.0)
         .observation(1.0, 0.0, "1")
-        .build();
+        .build()
+        .unwrap();
     let prediction = sde
         .predict(&numeric, &crate::parameters::dense([]))
         .expect("numeric labels should resolve by exact name")[[0, 0]]
@@ -119,11 +120,13 @@ fn handwritten_sde_metadata_resolves_numeric_labels_by_exact_name() {
         Subject::builder("prefixed_input")
             .infusion(0.0, 100.0, "input_1", 1.0)
             .observation(1.0, 0.0, "1")
-            .build(),
+            .build()
+            .unwrap(),
         Subject::builder("prefixed_output")
             .infusion(0.0, 100.0, "1", 1.0)
             .observation(1.0, 0.0, "outeq_1")
-            .build(),
+            .build()
+            .unwrap(),
     ] {
         assert!(sde
             .predict(&prefixed, &crate::parameters::dense([]))
@@ -235,7 +238,8 @@ fn sde_metadata_input_policy_is_descriptive_only_for_bolus_routes() {
     let subject = Subject::builder("bolus_route")
         .bolus(0.0, 100.0, "oral")
         .missing_observation(0.1, "cp")
-        .build();
+        .build()
+        .unwrap();
 
     let explicit_predictions = explicit
         .predict(&subject, &crate::parameters::dense([0.0]))
@@ -284,7 +288,8 @@ fn sde_metadata_input_policy_does_not_change_explicit_rateiv_behavior() {
     let subject = Subject::builder("infusion_route")
         .infusion(0.0, 100.0, "iv", 1.0)
         .missing_observation(1.0, "cp")
-        .build();
+        .build()
+        .unwrap();
 
     let explicit_predictions = explicit
         .predict(&subject, &crate::parameters::dense([0.0]))
@@ -325,7 +330,8 @@ fn clearing_sde_metadata_preserves_raw_bolus_behavior() {
     let subject = Subject::builder("bolus_route")
         .bolus(0.0, 100.0, 0)
         .missing_observation(0.1, 0)
-        .build();
+        .build()
+        .unwrap();
 
     let predictions = sde
         .predict(&subject, &crate::parameters::dense([0.0]))
@@ -346,6 +352,7 @@ fn filter_subject() -> Subject {
         .observation(1.0, 1.2, 0)
         .observation(2.0, 0.9, 0)
         .build()
+        .unwrap()
 }
 
 fn filter_error_models() -> AssayErrorModels {
@@ -440,7 +447,10 @@ fn particle_filter_preserves_finite_tail_log_likelihoods() {
 fn far_observation_has_finite_log_likelihood() {
     use crate::data::error_model::{AssayErrorModel, ErrorPoly};
     let sde = simple_sde();
-    let subject = Subject::builder("far").observation(1.0, 1.0e6, 0).build();
+    let subject = Subject::builder("far")
+        .observation(1.0, 1.0e6, 0)
+        .build()
+        .unwrap();
     let error_models = AssayErrorModels::new()
         .add(
             0,
@@ -488,7 +498,8 @@ fn particles_the_data_rules_out_get_zero_weight() {
     let subject = Subject::builder("far")
         .observation(1.0, 1.0e6, 0)
         .observation(2.0, 1.0, 0)
-        .build();
+        .build()
+        .unwrap();
     let error_models = AssayErrorModels::new()
         .add(
             0,

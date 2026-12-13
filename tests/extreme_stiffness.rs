@@ -100,7 +100,7 @@ fn stiff_infusion_subject(observation_times: &[f64], ke: f64) -> Subject {
     for &time in observation_times {
         builder = builder.missing_observation(time, "cp");
     }
-    builder.build()
+    builder.build().unwrap()
 }
 
 fn exact_unit_infusion(ke: f64, t: f64) -> f64 {
@@ -213,7 +213,7 @@ fn ulp_scale_gap_between_observation_and_infusion_end_recovers() {
         for &time in &times {
             builder = builder.missing_observation(time, "cp");
         }
-        let subject = builder.build();
+        let subject = builder.build().unwrap();
         let model = infusion_model(solver);
         let actual = predictions_for(&label, &model, &subject, &[("ke", ke)]);
 
@@ -251,7 +251,8 @@ fn stiff_cutoff_with_distant_observation_recovers() {
             let subject = Subject::builder("stiff_cutoff")
                 .infusion(0.0, ke * 24.0, "iv", 24.0)
                 .missing_observation(48.0, "cp")
-                .build();
+                .build()
+                .unwrap();
             let model = infusion_model(solver.clone());
             let actual = predictions_for(&label, &model, &subject, &[("ke", ke)]);
             assert_eq!(actual.len(), 1, "{label}: prediction count");
@@ -312,7 +313,7 @@ fn assert_covariate_ramp(label: &str, solver: OdeSolver, lambda: f64) {
         for &time in &times {
             builder = builder.missing_observation(time, "cp");
         }
-        builder.build()
+        builder.build().unwrap()
     };
 
     let model = covariate_clearance_model(solver);
@@ -388,7 +389,7 @@ fn lagged_bolus_into_stiff_elimination_matches_analytical() {
             for &time in &times {
                 builder = builder.missing_observation(time, "cp");
             }
-            let subject = builder.build();
+            let subject = builder.build().unwrap();
             let model = lagged_bolus_model(solver.clone());
             let actual = predictions_for(&label, &model, &subject, &[("ke", ke), ("tlag", tlag)]);
             assert_eq!(actual.len(), times.len(), "{label}: prediction count");
@@ -497,7 +498,7 @@ fn michaelis_menten_depletion_agrees_across_solvers() {
         for &time in &times {
             builder = builder.missing_observation(time, "cp");
         }
-        builder.build()
+        builder.build().unwrap()
     };
     let model_for = |solver: OdeSolver| michaelis_menten_model(solver).with_tolerances(1e-6, 1e-6);
     let expected = times
@@ -529,7 +530,8 @@ fn impossibly_stiff_problem_returns_descriptive_error() {
     let subject = Subject::builder("impossibly_stiff")
         .infusion(0.0, ke * 24.0, "iv", 24.0)
         .missing_observation(48.0, "cp")
-        .build();
+        .build()
+        .unwrap();
     let model = infusion_model(OdeSolver::Bdf);
     let parameters =
         Parameters::with_model(&model, [("ke", ke)]).expect("parameters should validate");
@@ -561,7 +563,8 @@ fn impossibly_stiff_explicit_problem_hits_the_step_limit() {
     let subject = Subject::builder("impossibly_stiff_explicit")
         .infusion(0.0, ke * 24.0, "iv", 24.0)
         .missing_observation(48.0, "cp")
-        .build();
+        .build()
+        .unwrap();
     let model =
         infusion_model(OdeSolver::ExplicitRk(ExplicitRkTableau::Tsit45)).with_max_steps(500_000);
     let parameters =
@@ -739,7 +742,8 @@ fn close_distinct_stops_do_not_silently_skip_autonomous_dynamics() {
             let subject = Subject::builder(&subject_id)
                 .missing_observation(start, "cp")
                 .missing_observation(stop, "cp")
-                .build();
+                .build()
+                .unwrap();
             let result = close_gap_exponential_model(solver.clone()).predict(&subject, &[rate]);
             if let Some(failure) = close_gap_failure(
                 &format!("{solver_name} {case_name}"),
@@ -770,7 +774,8 @@ fn large_initial_time_close_segment_preserves_absolute_model_time() {
         let subject = Subject::builder(format!("large-initial-time-absolute-time-{case_name}"))
             .missing_observation(start, "cp")
             .missing_observation(stop, "cp")
-            .build();
+            .build()
+            .unwrap();
 
         for (solver_name, solver) in all_solvers() {
             let result = absolute_time_rhs_model(solver).predict(&subject, &[rate]);
@@ -802,7 +807,8 @@ fn rebase_after_large_event_preserves_absolute_time_rhs() {
         .missing_observation(stop, "amount")
         .missing_observation(center, "time_weighted_amount")
         .missing_observation(stop, "time_weighted_amount")
-        .build();
+        .build()
+        .unwrap();
 
     for (solver_name, solver) in all_solvers() {
         let predictions = rebase_absolute_time_rhs_model(solver)
@@ -851,35 +857,40 @@ fn invalid_ode_schedules_return_actionable_errors() {
             "nonfinite event time",
             Subject::builder("nonfinite-event-time")
                 .missing_observation(f64::NAN, "cp")
-                .build(),
+                .build()
+                .unwrap(),
         ),
         (
             "nonfinite infusion amount",
             Subject::builder("nonfinite-infusion-amount")
                 .infusion(0.0, f64::INFINITY, "iv", 1.0)
                 .missing_observation(2.0, "cp")
-                .build(),
+                .build()
+                .unwrap(),
         ),
         (
             "nonfinite infusion duration",
             Subject::builder("nonfinite-infusion-duration")
                 .infusion(0.0, 1.0, "iv", f64::NAN)
                 .missing_observation(2.0, "cp")
-                .build(),
+                .build()
+                .unwrap(),
         ),
         (
             "unrepresentable infusion endpoint",
             Subject::builder("unrepresentable-infusion-endpoint")
                 .infusion(f64::MAX, 1.0, "iv", 1.0)
                 .missing_observation(f64::MAX, "cp")
-                .build(),
+                .build()
+                .unwrap(),
         ),
         (
             "unrepresentable event gap",
             Subject::builder("unrepresentable-event-gap")
                 .missing_observation(-f64::MAX, "cp")
                 .missing_observation(f64::MAX, "cp")
-                .build(),
+                .build()
+                .unwrap(),
         ),
     ];
 
@@ -905,7 +916,8 @@ fn finite_cancellation_schedule_preserves_absolute_callback_times() {
     let subject = Subject::builder("finite-cancellation-schedule")
         .missing_observation(start, "cp")
         .missing_observation(stop, "cp")
-        .build();
+        .build()
+        .unwrap();
 
     for (solver_name, solver) in all_solvers() {
         let predictions = absolute_time_linear_rhs_model(solver)
@@ -943,7 +955,8 @@ fn close_distinct_stop_after_bolus_does_not_skip_decay() {
             .bolus(start, 1.0, "dose")
             .missing_observation(start, "cp")
             .missing_observation(stop, "cp")
-            .build();
+            .build()
+            .unwrap();
         let result = close_gap_bolus_model(solver).predict(&subject, &[rate]);
         if let Some(failure) = close_gap_failure(
             &format!("{solver_name} close-gap bolus"),
@@ -964,7 +977,8 @@ fn locf_subject() -> Subject {
         .covariate("cov_rate", 5.0, 2.0)
         .missing_observation(0.0, "cp")
         .missing_observation(10.0, "cp")
-        .build();
+        .build()
+        .unwrap();
     for occasion in subject.occasions_mut() {
         assert!(occasion
             .covariates_mut()

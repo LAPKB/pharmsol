@@ -43,7 +43,8 @@ fn main() {
         .covariate("creatinine", 1.0, 40.0)
         .covariate("age", 0.0, 25.0)
         .missing_observation(8.0, "cp")
-        .build();
+        .build()
+        .unwrap();
 
     // Define parameter values
     let ka = 1.0; // Absorption rate constant

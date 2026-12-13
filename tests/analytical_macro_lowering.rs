@@ -8,6 +8,7 @@ fn infusion_subject(input: impl ToString, outeq: impl ToString) -> Subject {
         .missing_observation(1.0, outeq.to_string())
         .missing_observation(2.0, outeq)
         .build()
+        .unwrap()
 }
 
 fn oral_subject(input: impl ToString, outeq: impl ToString) -> Subject {
@@ -17,6 +18,7 @@ fn oral_subject(input: impl ToString, outeq: impl ToString) -> Subject {
         .missing_observation(1.0, outeq.to_string())
         .missing_observation(2.0, outeq)
         .build()
+        .unwrap()
 }
 
 fn shared_input_subject() -> Subject {
@@ -30,6 +32,7 @@ fn shared_input_subject() -> Subject {
         .missing_observation(7.0, "cp")
         .missing_observation(8.0, "cp")
         .build()
+        .unwrap()
 }
 
 fn covariate_subject(oral: impl ToString, iv: impl ToString, cp: impl ToString) -> Subject {
@@ -48,6 +51,7 @@ fn covariate_subject(oral: impl ToString, iv: impl ToString, cp: impl ToString) 
         .covariate("renal", 0.0, 95.0)
         .covariate("renal", 8.0, 72.0)
         .build()
+        .unwrap()
 }
 
 fn macro_one_compartment() -> equation::Analytical {

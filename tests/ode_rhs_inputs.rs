@@ -22,7 +22,8 @@ fn macro_rhs_inputs_use_existing_simulator_vectors() {
         .infusion(0.0, 100.0, "iv", 1.0)
         .missing_observation(0.25, "cp")
         .missing_observation(1.5, "cp")
-        .build();
+        .build()
+        .unwrap();
     let predictions = model.predict(&subject, &[1.5, 2.0]).unwrap();
     assert_relative_eq!(
         predictions.predictions()[0].prediction(),

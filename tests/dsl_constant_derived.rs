@@ -14,7 +14,8 @@ fn prediction(
     let support_point = Parameters::with_model(&model, params.iter().copied())?;
     let subject = Subject::builder("const_derived")
         .missing_observation(0.0, "cp")
-        .build();
+        .build()
+        .unwrap();
     let predictions = model
         .predict(&subject, &support_point)?
         .into_subject()

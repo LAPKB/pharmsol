@@ -24,7 +24,8 @@ fn compile(output: &str) -> CompiledRuntimeModel {
 fn predict(model: &CompiledRuntimeModel) -> f64 {
     let subject = Subject::builder("builtin")
         .missing_observation(0.0, "y")
-        .build();
+        .build()
+        .unwrap();
     let parameters = Parameters::with_model(model, PARAMS).expect("valid parameters");
     model
         .predict(&subject, &parameters)

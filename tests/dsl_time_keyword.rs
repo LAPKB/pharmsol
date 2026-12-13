@@ -48,7 +48,8 @@ fn assert_time_echo_matches_observation_times(
         .missing_observation(1.0, "time_echo")
         .missing_observation(2.5, "time_echo")
         .missing_observation(4.0, "time_echo")
-        .build();
+        .build()
+        .unwrap();
 
     let predictions = model
         .predict(&subject, &support_point)?

@@ -1,6 +1,8 @@
 use super::core_headers;
 use super::{read_pmetrics, DataError};
-use crate::{Censor, Covariate, Data, ErrorPoly, Event, Subject, SubjectBuilderExt};
+use crate::{
+    Censor, Covariate, CovariateObservations, Data, ErrorPoly, Event, Subject, SubjectBuilderExt,
+};
 use csv::StringRecord;
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -36,7 +38,8 @@ fn fixture_data() -> Data {
         .observation(0.0, 4.5, "central")
         .covariate("wt", 0.0, 60.0)
         .observation(2.0, -98.5, "neg")
-        .build();
+        .build()
+        .unwrap();
 
     let mut ten = Subject::builder("10")
         .bolus(0.0, 100.0, "iv")
@@ -58,7 +61,8 @@ fn fixture_data() -> Data {
         .censored_observation(3.0, 9.0, "1", Censor::ALOQ)
         .covariate("age", 0.0, 42.0)
         .covariate("crcl", 3.0, 80.0)
-        .build();
+        .build()
+        .unwrap();
     for occasion in ten.occasions_mut() {
         assert!(occasion.covariates_mut().set_covariate_fixed("age", true));
     }
@@ -148,20 +152,22 @@ fn assert_data_equivalent(left: &Data, right: &Data) {
                 let right_covariate = right_covariates[name];
                 assert_eq!(left_covariate.fixed(), right_covariate.fixed());
                 assert_eq!(
-                    left_covariate
-                        .observations()
-                        .into_iter()
-                        .map(|(time, value)| (time.to_bits(), value.to_bits()))
-                        .collect::<Vec<_>>(),
-                    right_covariate
-                        .observations()
-                        .into_iter()
-                        .map(|(time, value)| (time.to_bits(), value.to_bits()))
-                        .collect::<Vec<_>>()
+                    numeric_observation_bits(left_covariate),
+                    numeric_observation_bits(right_covariate)
                 );
             }
         }
     }
+}
+
+fn numeric_observation_bits(covariate: &Covariate) -> Vec<(u64, u64)> {
+    let CovariateObservations::Numeric(observations) = covariate.observations() else {
+        panic!("covariate `{}` is not numeric", covariate.name());
+    };
+    observations
+        .iter()
+        .map(|(time, value)| (time.to_bits(), value.to_bits()))
+        .collect()
 }
 
 #[test]
@@ -293,7 +299,8 @@ fn standalone_covariate_times_round_trip() {
         .bolus(24.0, 2.0, "iv")
         .covariate("wt", 23.0, 71.0)
         .covariate("wt", 25.0, 72.0)
-        .build()]);
+        .build()
+        .unwrap()]);
     let bytes = data.to_pmetrics_csv_bytes().unwrap();
     let rows = records(&bytes);
     assert_eq!(
@@ -318,7 +325,8 @@ fn first_occasion_has_no_invented_reset_row() {
     let data = Data::new(vec![Subject::builder("s")
         .bolus(0.0, 1.0, "iv")
         .observation(1.0, 2.0, "cp")
-        .build()]);
+        .build()
+        .unwrap()]);
     let rows = records(&data.to_pmetrics_csv_bytes().unwrap());
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0].get(1), Some("1"));
@@ -332,7 +340,8 @@ fn later_occasion_starts_with_a_real_reset_dose() {
         .reset()
         .bolus(24.0, 2.0, "oral")
         .observation(25.0, 3.0, "cp")
-        .build()]);
+        .build()
+        .unwrap()]);
     let rows = records(&data.to_pmetrics_csv_bytes().unwrap());
     assert_eq!(
         rows.iter()
@@ -368,7 +377,8 @@ fn ordering_error_describes_all_equal_time_rules() {
     let mut subject = Subject::builder("s")
         .bolus(0.0, 1.0, "iv")
         .infusion(0.0, 2.0, "iv", 1.0)
-        .build();
+        .build()
+        .unwrap();
     subject.occasions_mut()[0].events_mut().reverse();
 
     assert!(matches!(
@@ -432,7 +442,8 @@ fn later_observation_only_occasion_round_trips_without_a_dose() {
         .bolus(0.0, 1.0, "iv")
         .reset()
         .observation(0.0, 3.0, "cp")
-        .build()]);
+        .build()
+        .unwrap()]);
     let bytes = data.to_pmetrics_csv_bytes().unwrap();
     let rows = records(&bytes);
     assert_eq!(
@@ -489,7 +500,7 @@ fn evid_3_reset_only_rows_split_without_a_dose() {
             .get_covariate("wt")
             .unwrap()
             .observations(),
-        [(0.0, 70.0)]
+        CovariateObservations::Numeric(&[(0.0, 70.0)])
     );
 
     let bytes = data.to_pmetrics_csv_bytes().unwrap();
@@ -509,12 +520,14 @@ fn first_and_later_observation_or_covariate_only_occasions_round_trip() {
             .covariate("wt", 0.0, 70.0)
             .reset()
             .covariate("wt", 0.0, 71.0)
-            .build(),
+            .build()
+            .unwrap(),
         Subject::builder("obs")
             .observation(1.0, 2.0, "cp")
             .reset()
             .observation(2.0, 3.0, "cp")
-            .build(),
+            .build()
+            .unwrap(),
     ]);
     let bytes = data.to_pmetrics_csv_bytes().unwrap();
     let rows = records(&bytes);
@@ -554,7 +567,8 @@ fn covariates_before_a_later_dose_stay_in_that_occasion() {
         .reset()
         .covariate("wt", -1.0, 70.0)
         .bolus(0.0, 2.0, "iv")
-        .build()]);
+        .build()
+        .unwrap()]);
     let bytes = data.to_pmetrics_csv_bytes().unwrap();
     let rows = records(&bytes);
     assert_eq!(rows.len(), 4);
@@ -573,14 +587,14 @@ fn covariates_before_a_later_dose_stay_in_that_occasion() {
             .get_covariate("wt")
             .unwrap()
             .observations(),
-        [(-1.0, 70.0)]
+        CovariateObservations::Numeric(&[(-1.0, 70.0)])
     );
     assert_data_equivalent(&data, &parsed);
 }
 
 #[test]
 fn consecutive_empty_occasions_round_trip_as_evid_3_rows() {
-    let data = Data::new(vec![Subject::builder("s").reset().reset().build()]);
+    let data = Data::new(vec![Subject::builder("s").reset().reset().build().unwrap()]);
     let bytes = data.to_pmetrics_csv_bytes().unwrap();
     let rows = records(&bytes);
     assert_eq!(rows.len(), 3);
@@ -731,7 +745,7 @@ fn identical_covariate_values_at_one_time_are_deduplicated() {
             .get_covariate("wt")
             .unwrap()
             .observations(),
-        [(0.0, 70.0)]
+        CovariateObservations::Numeric(&[(0.0, 70.0)])
     );
 }
 
@@ -767,7 +781,10 @@ fn covariate_values_at_different_times_still_interpolate() {
         .covariates()
         .get_covariate("wt")
         .unwrap();
-    assert_eq!(weight.observations(), [(0.0, 70.0), (24.0, 72.0)]);
+    assert_eq!(
+        weight.observations(),
+        CovariateObservations::Numeric(&[(0.0, 70.0), (24.0, 72.0)])
+    );
     assert_eq!(weight.interpolate(12.0).unwrap(), 71.0);
 }
 
@@ -775,7 +792,8 @@ fn covariate_values_at_different_times_still_interpolate() {
 fn missing_observations_use_minus_99() {
     let data = Data::new(vec![Subject::builder("s")
         .missing_observation(0.0, "cp")
-        .build()]);
+        .build()
+        .unwrap()]);
     let bytes = data.to_pmetrics_csv_bytes().unwrap();
     let rows = records(&bytes);
     assert_eq!(rows[0].get(8), Some("-99"));
@@ -797,7 +815,8 @@ fn missing_observations_use_minus_99() {
 fn actual_minus_99_observation_is_not_exportable() {
     let data = Data::new(vec![Subject::builder("s")
         .observation(0.0, -99.0, "cp")
-        .build()]);
+        .build()
+        .unwrap()]);
     assert!(matches!(
         data.to_pmetrics_csv_bytes(),
         Err(DataError::UnrepresentablePmetricsData(message))
@@ -821,7 +840,7 @@ fn evid_2_adds_covariates_without_events() {
     let weight = occasion.covariates().get_covariate("wt").unwrap();
     assert_eq!(
         weight.observations(),
-        [(0.0, 70.0), (12.0, 72.0), (24.0, 74.0)]
+        CovariateObservations::Numeric(&[(0.0, 70.0), (12.0, 72.0), (24.0, 74.0)])
     );
     assert_eq!(weight.interpolate(6.0).unwrap(), 71.0);
     let age = occasion.covariates().get_covariate("age").unwrap();
@@ -843,7 +862,7 @@ fn covariate_only_csv_round_trips_without_event_columns() {
             .get_covariate("wt")
             .unwrap()
             .observations(),
-        [(12.0, 70.0)]
+        CovariateObservations::Numeric(&[(12.0, 70.0)])
     );
     let bytes = data.to_pmetrics_csv_bytes().unwrap();
     assert_eq!(records(&bytes)[0].get(1), Some("2"));
@@ -903,7 +922,8 @@ fn programmatic_covariate_name_is_lowercased_for_export() {
     let data = Data::new(vec![Subject::builder("s")
         .bolus(0.0, 1.0, "iv")
         .covariate("WT", 0.0, 70.0)
-        .build()]);
+        .build()
+        .unwrap()]);
     let bytes = data.to_pmetrics_csv_bytes().unwrap();
     let mut reader = ::csv::Reader::from_reader(bytes.as_slice());
     assert_eq!(reader.headers().unwrap().iter().next_back(), Some("wt"));
@@ -913,14 +933,17 @@ fn programmatic_covariate_name_is_lowercased_for_export() {
         .covariates()
         .get_covariate("wt")
         .unwrap();
-    assert_eq!(weight.observations(), [(0.0, 70.0)]);
+    assert_eq!(
+        weight.observations(),
+        CovariateObservations::Numeric(&[(0.0, 70.0)])
+    );
 }
 
 #[test]
 fn covariate_key_and_name_may_differ_by_ascii_case() {
-    let mut subject = Subject::builder("s").bolus(0.0, 1.0, "iv").build();
+    let mut subject = Subject::builder("s").bolus(0.0, 1.0, "iv").build().unwrap();
     let mut weight = Covariate::new("WT".to_string(), false);
-    weight.add_observation(0.0, 70.0);
+    weight.add_observation(0.0, 70.0).unwrap();
     subject.occasions_mut()[0]
         .covariates_mut()
         .add_covariate("wt".to_string(), weight);
@@ -931,12 +954,27 @@ fn covariate_key_and_name_may_differ_by_ascii_case() {
 }
 
 #[test]
+fn categorical_covariates_are_not_written_yet() {
+    let subject = Subject::builder("s")
+        .bolus(0.0, 1.0, "iv")
+        .covariate("sex", 0.0, "male")
+        .build()
+        .unwrap();
+    assert!(matches!(
+        Data::new(vec![subject]).to_pmetrics_csv_bytes(),
+        Err(DataError::UnrepresentablePmetricsData(message))
+            if message.contains("categorical covariate `sex`")
+    ));
+}
+
+#[test]
 fn same_occasion_covariate_case_variants_are_rejected() {
     let data = Data::new(vec![Subject::builder("s")
         .bolus(0.0, 1.0, "iv")
         .covariate("WT", 0.0, 70.0)
         .covariate("wt", 0.0, 71.0)
-        .build()]);
+        .build()
+        .unwrap()]);
     assert!(matches!(
         data.to_pmetrics_csv_bytes(),
         Err(DataError::UnrepresentablePmetricsData(message))
@@ -952,7 +990,8 @@ fn covariate_case_variants_across_occasions_share_one_column() {
         .reset()
         .bolus(0.0, 2.0, "iv")
         .covariate("wt", 0.0, 71.0)
-        .build()]);
+        .build()
+        .unwrap()]);
     let bytes = data.to_pmetrics_csv_bytes().unwrap();
     let mut reader = ::csv::Reader::from_reader(bytes.as_slice());
     assert_eq!(
@@ -972,7 +1011,7 @@ fn covariate_case_variants_across_occasions_share_one_column() {
             .get_covariate("wt")
             .unwrap()
             .observations(),
-        [(0.0, 70.0)]
+        CovariateObservations::Numeric(&[(0.0, 70.0)])
     );
     assert_eq!(
         parsed.subjects()[0].occasions()[1]
@@ -980,7 +1019,7 @@ fn covariate_case_variants_across_occasions_share_one_column() {
             .get_covariate("wt")
             .unwrap()
             .observations(),
-        [(0.0, 71.0)]
+        CovariateObservations::Numeric(&[(0.0, 71.0)])
     );
 }
 
@@ -992,7 +1031,8 @@ fn covariate_case_variants_with_different_behavior_are_rejected() {
         .reset()
         .bolus(0.0, 2.0, "iv")
         .covariate("wt", 0.0, 71.0)
-        .build();
+        .build()
+        .unwrap();
     assert!(subject.occasions_mut()[0]
         .covariates_mut()
         .set_covariate_fixed("WT", true));
@@ -1008,7 +1048,8 @@ fn covariate_case_variants_with_different_behavior_are_rejected() {
 fn subject_id_starting_with_comment_marker_is_rejected() {
     let data = Data::new(vec![Subject::builder("#subject")
         .bolus(0.0, 1.0, "iv")
-        .build()]);
+        .build()
+        .unwrap()]);
     assert!(matches!(
         data.to_pmetrics_csv_bytes(),
         Err(DataError::UnrepresentablePmetricsData(message))
@@ -1024,7 +1065,10 @@ fn empty_subject_ids_are_rejected_on_import_and_export() {
         Err(DataError::InvalidDataRow(message)) if message.contains("subject ID cannot be empty")
     ));
 
-    let data = Data::new(vec![Subject::builder("").bolus(0.0, 1.0, "iv").build()]);
+    let data = Data::new(vec![Subject::builder("")
+        .bolus(0.0, 1.0, "iv")
+        .build()
+        .unwrap()]);
     assert!(matches!(
         data.to_pmetrics_csv_bytes(),
         Err(DataError::UnrepresentablePmetricsData(message))
@@ -1037,7 +1081,8 @@ fn unicode_covariate_names_round_trip_with_one_normalization() {
     let data = Data::new(vec![Subject::builder("s")
         .bolus(0.0, 1.0, "iv")
         .covariate("Ä", 0.0, 70.0)
-        .build()]);
+        .build()
+        .unwrap()]);
     let bytes = data.to_pmetrics_csv_bytes().unwrap();
     let parsed = Data::from_pmetrics_csv_bytes(&bytes).unwrap();
     assert!(parsed.subjects()[0].occasions()[0]
@@ -1052,7 +1097,8 @@ fn unicode_covariate_name_collisions_are_rejected() {
         .bolus(0.0, 1.0, "iv")
         .covariate("Ä", 0.0, 70.0)
         .covariate("ä", 0.0, 71.0)
-        .build()]);
+        .build()
+        .unwrap()]);
     assert!(matches!(
         data.to_pmetrics_csv_bytes(),
         Err(DataError::UnrepresentablePmetricsData(message))
@@ -1067,7 +1113,8 @@ fn exact_linear_covariate_values_round_trip() {
         .observation(0.2, 2.0, "cp")
         .covariate("x", 0.1, 0.1)
         .covariate("x", 0.2, 1.2)
-        .build()]);
+        .build()
+        .unwrap()]);
     let first = data.to_pmetrics_csv_bytes().unwrap();
     let parsed = Data::from_pmetrics_csv_bytes(&first).unwrap();
     assert_eq!(parsed.to_pmetrics_csv_bytes().unwrap(), first);
@@ -1090,7 +1137,8 @@ fn malformed_and_nonfinite_values_fail_cleanly() {
 
     let invalid_data = Data::new(vec![Subject::builder("s")
         .bolus(f64::INFINITY, 1.0, "iv")
-        .build()]);
+        .build()
+        .unwrap()]);
     assert!(matches!(
         invalid_data.to_pmetrics_csv_bytes(),
         Err(DataError::NonFiniteValue { .. })

@@ -20,6 +20,7 @@ fn subject() -> Subject {
     Subject::builder("estimate_effect_3_backend_parity")
         .missing_observation(0.0, "cp")
         .build()
+        .unwrap()
 }
 
 fn prediction(

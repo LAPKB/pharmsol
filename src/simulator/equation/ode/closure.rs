@@ -1005,9 +1005,9 @@ mod tests {
     fn discontinuity_boundaries_merge_covariate_knots_and_infusions_exactly() {
         let mut covariates = Covariates::new();
         let mut covariate = Covariate::new("rate".into(), false);
-        covariate.add_observation(0.0, 1.0);
-        covariate.add_observation(1.0, 2.0);
-        covariate.add_observation(2.0, 4.0);
+        covariate.add_observation(0.0, 1.0).unwrap();
+        covariate.add_observation(1.0, 2.0).unwrap();
+        covariate.add_observation(2.0, 4.0).unwrap();
         covariates.add_covariate("rate".into(), covariate);
         let infusions = [InfusionDose {
             time: 0.0,
@@ -1038,8 +1038,8 @@ mod tests {
     fn solver_covariate_continuity_isolated_from_source_covariates() {
         let mut source = Covariates::new();
         let mut covariate = Covariate::new("rate".into(), true);
-        covariate.add_observation(0.0, 1.0);
-        covariate.add_observation(1.0, 2.0);
+        covariate.add_observation(0.0, 1.0).unwrap();
+        covariate.add_observation(1.0, 2.0).unwrap();
         source.add_covariate("rate".into(), covariate);
 
         let problem = PMProblem::with_params_v(

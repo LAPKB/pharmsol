@@ -87,7 +87,8 @@ fn zero_duration_infusions_are_rejected_by_every_family() {
     let subject = Subject::builder("s")
         .infusion(0.0, 100.0, 0, 0.0)
         .observation(1.0, 1.0, 0)
-        .build();
+        .build()
+        .unwrap();
     assert_err_contains(ode().predict(&subject, &P), "positive");
     assert_err_contains(analytical(1).predict(&subject, &P), "positive");
     assert_err_contains(sde(4).predict(&subject, &P), "positive");
@@ -100,17 +101,20 @@ fn unrepresentable_infusions_are_rejected_by_every_family() {
     let instant = Subject::builder("s")
         .infusion(1.0, 1.0, 0, 1e-20)
         .observation(2.0, 1.0, 0)
-        .build();
+        .build()
+        .unwrap();
     // A finite amount over a tiny duration overflows the rate.
     let overflowing = Subject::builder("s")
         .infusion(0.0, 1e300, 0, 1e-300)
         .observation(1.0, 1.0, 0)
-        .build();
+        .build()
+        .unwrap();
     // A tiny amount over a long duration underflows the rate to zero.
     let underflowing = Subject::builder("s")
         .infusion(0.0, 1e-300, 0, 1e300)
         .observation(1.0, 1.0, 0)
-        .build();
+        .build()
+        .unwrap();
     for (subject, needle) in [
         (&instant, "not after its start"),
         (&overflowing, "unrepresentable rate"),
@@ -131,6 +135,7 @@ fn cached_likelihood_follows_censoring() {
             .bolus(0.0, 100.0, 0)
             .censored_observation(1.0, 5.0, 0, censoring)
             .build()
+            .unwrap()
     };
     let observed = subject(Censor::None);
     let censored = subject(Censor::BLOQ);
@@ -155,7 +160,8 @@ fn non_finite_lag_is_rejected_by_analytical_models_too() {
     let subject = Subject::builder("s")
         .bolus(0.0, 100.0, 0)
         .observation(1.0, 1.0, 0)
-        .build();
+        .build()
+        .unwrap();
     let analytical = Analytical::new(
         equation::one_compartment,
         |_p, _t, _c| {},
@@ -177,11 +183,13 @@ fn out_of_range_labels_are_errors_not_panics() {
     let bad_input = Subject::builder("s")
         .bolus(0.0, 100.0, 5)
         .observation(1.0, 1.0, 0)
-        .build();
+        .build()
+        .unwrap();
     let bad_output = Subject::builder("s")
         .bolus(0.0, 100.0, 0)
         .observation(1.0, 1.0, 3)
-        .build();
+        .build()
+        .unwrap();
     for subject in [&bad_input, &bad_output] {
         assert!(ode().predict(subject, &P).is_err());
         assert!(analytical(1).predict(subject, &P).is_err());
@@ -195,7 +203,8 @@ fn bolus_into_a_missing_state_is_an_error() {
     let subject = Subject::builder("s")
         .bolus(0.0, 100.0, 1)
         .observation(1.0, 1.0, 0)
-        .build();
+        .build()
+        .unwrap();
     assert_err_contains(analytical(2).predict(&subject, &P), "no state to land in");
 }
 
@@ -213,7 +222,8 @@ fn too_few_parameters_for_declared_metadata_is_an_error() {
     let subject = Subject::builder("s")
         .bolus(0.0, 100.0, "iv")
         .observation(1.0, 1.0, "cp")
-        .build();
+        .build()
+        .unwrap();
     assert_err_contains(ode.predict(&subject, &[0.5]), "declares 2");
 }
 
@@ -234,7 +244,8 @@ fn a_model_without_states_still_produces_outputs() {
     let subject = Subject::builder("s")
         .observation(1.0, 1.0, 0)
         .observation(3.0, 1.0, 0)
-        .build();
+        .build()
+        .unwrap();
     let predictions = constant.predict(&subject, &[]).unwrap();
     let values: Vec<f64> = predictions
         .predictions()
@@ -249,7 +260,8 @@ fn an_sde_without_particles_is_an_error() {
     let subject = Subject::builder("s")
         .bolus(0.0, 100.0, 0)
         .observation(1.0, 1.0, 0)
-        .build();
+        .build()
+        .unwrap();
     let model = sde(0);
     assert_err_contains(model.predict(&subject, &P), "particle");
     assert_err_contains(
@@ -264,7 +276,8 @@ fn sde_steps_never_cross_a_tiny_interval() {
         .bolus(0.0, 100.0, 0)
         .observation(1.0, 1.0, 0)
         .observation(1.0 + 1e-12, 1.0, 0)
-        .build();
+        .build()
+        .unwrap();
     let predictions = sde(4).predict(&subject, &P).unwrap();
     let means = predictions.get_predictions();
     assert!((means[0].prediction() - means[1].prediction()).abs() < 1e-9);
@@ -279,7 +292,8 @@ fn sde_likelihood_matrix_with_duplicate_subjects_and_points_completes() {
         .bolus(0.0, 100.0, 0)
         .observation(0.5, 8.0, 0)
         .observation(1.0, 6.0, 0)
-        .build();
+        .build()
+        .unwrap();
     let data = Data::new(vec![subject.clone(); 6]);
     let points = array![[0.5, 10.0, 0.3], [0.5, 10.0, 0.3], [0.4, 10.0, 0.3]];
     let model = sde(256);
