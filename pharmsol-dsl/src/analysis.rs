@@ -7,9 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::name_match::{
-    common_prefix_len, edit_distance, is_high_confidence_match, is_single_adjacent_transposition,
-};
+use crate::name_match::{best_match, is_high_confidence_match};
 use crate::{ModelKind, RouteKind, Span};
 
 pub type SymbolId = usize;
@@ -451,54 +449,20 @@ fn best_similar_candidate<'a, I>(needle: &str, candidates: I) -> Option<String>
 where
     I: IntoIterator<Item = &'a str>,
 {
-    let original_needle = needle;
-    let needle = needle.to_ascii_lowercase();
-    let mut best: Option<((usize, usize, usize), String)> = None;
-    let mut tied = false;
-
-    for candidate in candidates {
-        if candidate == original_needle {
-            continue;
-        }
-
-        let lookup = candidate.to_ascii_lowercase();
-        if differs_only_by_trailing_digits(&needle, &lookup) {
-            continue;
-        }
-        let distance = if is_single_adjacent_transposition(&needle, &lookup) {
-            1
-        } else {
-            edit_distance(&needle, &lookup)
-        };
-        let prefix = common_prefix_len(&needle, &lookup);
-        if !is_high_confidence_match(&needle, &lookup, distance, prefix) {
-            continue;
-        }
-
-        let score = (
-            distance,
-            usize::MAX - prefix,
-            needle.len().abs_diff(lookup.len()),
-        );
-        match &best {
-            None => {
-                best = Some((score, candidate.to_string()));
-                tied = false;
-            }
-            Some((best_score, _)) if score < *best_score => {
-                best = Some((score, candidate.to_string()));
-                tied = false;
-            }
-            Some((best_score, _)) if score == *best_score => tied = true,
-            _ => {}
-        }
-    }
-
-    if tied {
-        None
-    } else {
-        best.map(|(_, candidate)| candidate)
-    }
+    let lowered = needle.to_ascii_lowercase();
+    best_match(
+        needle,
+        candidates
+            .into_iter()
+            .enumerate()
+            .filter(|(_, candidate)| {
+                *candidate != needle
+                    && !differs_only_by_trailing_digits(&lowered, &candidate.to_ascii_lowercase())
+            })
+            .map(|(index, candidate)| (candidate, (index, candidate))),
+        is_high_confidence_match,
+    )
+    .map(|(_, candidate)| candidate.to_string())
 }
 
 fn differs_only_by_trailing_digits(lhs: &str, rhs: &str) -> bool {

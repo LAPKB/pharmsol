@@ -132,7 +132,7 @@ Rules:
 **Pmetrics reader**
 - Covariate cells are read raw from the `StringRecord` and trimmed. They no longer go through `deserialize_covs` (`pmetrics/mod.rs:420`), whose type inference turns `"true"` into a bool.
 - `""`, `"."` and `"NA"` mean no observation, as today.
-- Each column is classified once, using a strict numeric grammar `[+-]digits[.digits][e[+-]digits]`. That grammar never matches `inf`, `nan` or `infinity`, so `INF` (infusion) can be a level.
+- Each column is classified once, using the strict numeric grammar `[+-]digits[.digits][(e|E)[+-]digits]` of `pharmsol_dsl::is_numeric_label`, the same check `canonical_label` uses. That grammar never matches `inf`, `nan` or `infinity`, so `INF` (infusion) can be a level.
 
 | Column | Result |
 |---|---|

@@ -328,6 +328,10 @@ pub mod prelude {
     // Data submodule for organized access and backward compatibility
     pub mod data {
         pub use crate::data::{
+            canonical_label, is_numeric_label, CovariateInterpolation, CovariateKind, Level,
+            LevelError, LevelSet, LevelSetError, LevelSpec,
+        };
+        pub use crate::data::{
             error_model::{AssayErrorModel, AssayErrorModels},
             parser::{read_pmetrics, DataError, DataRow, DataRowBuilder},
             residual_error::{ResidualErrorModel, ResidualErrorModels},
@@ -342,6 +346,7 @@ pub mod prelude {
         event::{AUCMethod, BLQRule, OutputLabel, Route},
         Covariates, Data, Event, Occasion, Subject,
     };
+    pub use crate::data::{CovariateKind, Level, LevelSet, LevelSpec};
 
     // NCA extension traits (provides .nca(), .nca_all(), etc. on data types)
     pub use crate::nca::NCA;

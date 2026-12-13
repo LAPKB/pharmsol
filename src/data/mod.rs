@@ -96,3 +96,9 @@ pub use event::*;
 pub use observation_error::ObservationError;
 pub use residual_error::*;
 pub use structs::{Data, Occasion, Subject};
+
+// Shared categorical-covariate vocabulary, defined in pharmsol-dsl.
+pub use pharmsol_dsl::{
+    canonical_label, is_numeric_label, CovariateInterpolation, CovariateKind, Level, LevelError,
+    LevelSet, LevelSetError, LevelSpec,
+};
