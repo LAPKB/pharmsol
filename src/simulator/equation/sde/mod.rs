@@ -183,6 +183,7 @@ impl<M: SdeModel> SDE<M> {
         let covariates = occasion.covariates();
         let mut ws = self.model.workspace();
         let schedule = prepare_occasion(&self.model, &mut ws, occasion, p)?;
+        let discontinuities = covariates.ode_discontinuity_times()?;
         let mut initial = V::zeros(self.model.nstates(), NalgebraContext::new());
         self.model.init(&mut ws, 0.0, p, covariates, &mut initial)?;
         let mut particles = vec![initial; self.nparticles];
@@ -259,6 +260,7 @@ impl<M: SdeModel> SDE<M> {
                     p,
                     covariates,
                     &schedule.infusions,
+                    &discontinuities,
                     step.time(),
                     next.time(),
                     run.streams.next_seed(),
@@ -269,6 +271,9 @@ impl<M: SdeModel> SDE<M> {
     }
 
     /// Advance every particle from `start` to `end`, in parallel.
+    ///
+    /// Integration restarts at each covariate discontinuity, so no
+    /// Euler-Maruyama step straddles a change of a carry-forward covariate.
     #[allow(clippy::too_many_arguments)]
     fn advance(
         &self,
@@ -276,6 +281,7 @@ impl<M: SdeModel> SDE<M> {
         p: &V,
         covariates: &Covariates,
         infusions: &[InfusionDose],
+        discontinuities: &[f64],
         start: f64,
         end: f64,
         seed: u64,
@@ -283,6 +289,15 @@ impl<M: SdeModel> SDE<M> {
         if start == end {
             return Ok(());
         }
+
+        let mut breakpoints = vec![start];
+        breakpoints.extend(
+            discontinuities
+                .iter()
+                .copied()
+                .filter(|&time| time > start && time < end),
+        );
+        breakpoints.push(end);
 
         let model = &self.model;
         particles.par_iter_mut().enumerate().try_for_each_init(
@@ -303,15 +318,18 @@ impl<M: SdeModel> SDE<M> {
                     fill_active_rates(infusions, time, rates);
                     model.diffusion(ws, time, x, p, covariates, rates, sigma)
                 };
-                em::advance(
-                    &mut drift,
-                    &mut diffusion,
-                    particle,
-                    start,
-                    end,
-                    &mut rng,
-                    em,
-                )
+                for segment in breakpoints.windows(2) {
+                    em::advance(
+                        &mut drift,
+                        &mut diffusion,
+                        particle,
+                        segment[0],
+                        segment[1],
+                        &mut rng,
+                        em,
+                    )?;
+                }
+                Ok(())
             },
         )
     }
