@@ -20,7 +20,8 @@ fn subject_with(input: &str, output: &str) -> Subject {
         .covariate("scale", 0.0, 1.0)
         .covariate("scale", 2.0, 3.0)
         .covariate("scale", 6.0, 0.5)
-        .build();
+        .build()
+        .unwrap();
     for occasion in subject.occasions_mut() {
         assert!(occasion.covariates_mut().set_covariate_fixed("scale", true));
     }
@@ -140,17 +141,60 @@ fn sde_applies_locf_covariate_at_its_own_time() {
             y[cp] = x[central] / v;
         },
     };
+    // Zero diffusion makes Euler-Maruyama deterministic, so the test checks
+    // step timing, not noise.
     let parameters =
-        Parameters::with_model(&sde, [("ke0", KE0), ("sigma", 0.5), ("v", V)]).unwrap();
-    let predictions = sde.predict(&subject(), &parameters).unwrap();
+        Parameters::with_model(&sde, [("ke0", KE0), ("sigma", 0.0), ("v", V)]).unwrap();
+    let means = |subject: &Subject| -> Vec<(f64, f64)> {
+        let predictions = sde.predict(subject, &parameters).unwrap();
+        // One row per particle, one column per observation.
+        predictions
+            .columns()
+            .into_iter()
+            .map(|column| {
+                let mean = column.iter().map(|p| p.prediction()).sum::<f64>() / column.len() as f64;
+                (column[0].time(), mean)
+            })
+            .collect()
+    };
 
-    // One row per particle, one column per observation.
-    let means: Vec<f64> = predictions
-        .columns()
+    // Closed-form check with loose tolerance (Euler-Maruyama step error).
+    let closed_form: Vec<f64> = means(&subject()).iter().map(|(_, mean)| *mean).collect();
+    assert_close("sde", &closed_form, 0.05);
+
+    // A change at t = 2.35 is off the 0.1 step grid. An observation there forces
+    // an integration boundary there; with the fix the solver already stops
+    // at the change, so both runs agree exactly.
+    let build = |boundary: bool| {
+        let mut builder = Subject::builder("locf-timing")
+            .bolus(0.0, DOSE, "iv")
+            .missing_observation(1.0, "cp")
+            .missing_observation(4.0, "cp");
+        if boundary {
+            builder = builder.missing_observation(2.35, "cp");
+        }
+        let mut subject = builder
+            .covariate("scale", 0.0, 1.0)
+            .covariate("scale", 2.35, 3.0)
+            .build()
+            .unwrap();
+        for occasion in subject.occasions_mut() {
+            assert!(occasion.covariates_mut().set_covariate_fixed("scale", true));
+        }
+        subject
+    };
+    let actual = means(&build(false));
+    let with_boundary: Vec<(f64, f64)> = means(&build(true))
         .into_iter()
-        .map(|column| column.iter().map(|p| p.prediction()).sum::<f64>() / column.len() as f64)
+        .filter(|(time, _)| *time != 2.35)
         .collect();
-    assert_close("sde", &means, 0.05);
+    assert_eq!(actual.len(), with_boundary.len());
+    for ((time, mean), (_, expected)) in actual.iter().zip(&with_boundary) {
+        assert!(
+            (mean - expected).abs() <= 1e-12 * expected.abs(),
+            "sde at t = {time}: {mean} vs {expected} with an explicit boundary"
+        );
+    }
 }
 
 #[cfg(feature = "dsl")]
