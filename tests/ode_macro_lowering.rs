@@ -431,7 +431,7 @@ fn covariate_handwritten_ode() -> equation::ODE {
     .with_metadata(
         equation::metadata::new("covariate_one_cpt")
             .parameters(["ka", "ke", "v"])
-            .covariates([equation::Covariate::continuous("wt")])
+            .covariates([equation::CovariateSpec::continuous("wt")])
             .states(["gut", "central"])
             .outputs(["cp"])
             .route(

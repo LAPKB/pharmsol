@@ -10,6 +10,7 @@ const NO_LEFT_CONTINUITY_TIME: u64 = u64::MAX;
 
 /// Error type for covariate operations
 #[derive(Error, Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum CovariateError {
     #[error("No segments available for interpolation")]
     MissingSegments,

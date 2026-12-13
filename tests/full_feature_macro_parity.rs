@@ -170,8 +170,8 @@ fn handwritten_ode_model() -> equation::ODE {
                 "base_peripheral",
             ])
             .covariates([
-                equation::Covariate::continuous("wt"),
-                equation::Covariate::continuous("renal"),
+                equation::CovariateSpec::continuous("wt"),
+                equation::CovariateSpec::continuous("renal"),
             ])
             .states(["depot", "central", "peripheral"])
             .outputs(["cp"])
@@ -308,8 +308,8 @@ fn handwritten_analytical_model() -> equation::Analytical {
                 "base_central",
             ])
             .covariates([
-                equation::Covariate::continuous("wt"),
-                equation::Covariate::continuous("renal"),
+                equation::CovariateSpec::continuous("wt"),
+                equation::CovariateSpec::continuous("renal"),
             ])
             .states(["gut", "central"])
             .outputs(["cp"])

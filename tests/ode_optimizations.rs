@@ -132,7 +132,7 @@ fn with_covariate_ode_metadata(ode: equation::ODE, model_name: &str) -> equation
         .with_metadata(
             equation::metadata::new(model_name)
                 .parameters(["ke", "v"])
-                .covariates([equation::Covariate::continuous("wt")])
+                .covariates([equation::CovariateSpec::continuous("wt")])
                 .states(["central"])
                 .outputs(["cp"])
                 .route(

@@ -612,7 +612,7 @@ fn handwritten_ode_macro_model() -> equation::ODE {
     .with_metadata(
         equation::metadata::new("one_cmt_oral_covariate_parity")
             .parameters(["ka", "cl", "v", "tlag", "f_oral"])
-            .covariates([equation::Covariate::continuous("wt")])
+            .covariates([equation::CovariateSpec::continuous("wt")])
             .states(["depot", "central"])
             .outputs(["cp"])
             .route(
@@ -645,7 +645,7 @@ fn handwritten_ode_model() -> equation::ODE {
     .with_metadata(
         equation::metadata::new("one_cmt_oral_iv")
             .parameters(["ka", "cl", "v", "tlag", "f_oral"])
-            .covariates([equation::Covariate::continuous("wt")])
+            .covariates([equation::CovariateSpec::continuous("wt")])
             .states(["depot", "central"])
             .outputs(["cp"])
             .routes([
@@ -1049,7 +1049,7 @@ fn handwritten_sde_model() -> equation::SDE {
         equation::metadata::new("one_cmt_sde_parity")
             .kind(ModelKind::Sde)
             .parameters(["ka", "ke", "v", "sigma"])
-            .covariates([equation::Covariate::locf("wt")])
+            .covariates([equation::CovariateSpec::locf("wt")])
             .states(["depot", "central"])
             .outputs(["cp"])
             .route(
@@ -1119,7 +1119,7 @@ fn mismatched_ode_model() -> equation::ODE {
     .with_metadata(
         equation::metadata::new("one_cmt_oral_iv")
             .parameters(["ka", "cl", "v", "tlag", "f_oral"])
-            .covariates([equation::Covariate::continuous("wt")])
+            .covariates([equation::CovariateSpec::continuous("wt")])
             .states(["depot", "central"])
             .outputs(["cp"])
             .routes([

@@ -2486,7 +2486,7 @@ model analytical_mixed {
             equation::metadata::new("vanco_sde")
                 .kind(equation::ModelKind::Sde)
                 .parameters(["ka", "ke0", "kcp", "kpc", "vol", "ske"])
-                .covariates([equation::Covariate::locf("wt")])
+                .covariates([equation::CovariateSpec::locf("wt")])
                 .states(["depot", "central", "peripheral", "ke_latent"])
                 .outputs(["cp"])
                 .route(equation::Route::bolus("oral").to_state("depot"))

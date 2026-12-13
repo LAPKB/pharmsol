@@ -188,7 +188,7 @@ fn runtime_model_metadata(
         .parameters(info.parameters.iter().cloned())
         .covariates(covariates.into_iter().map(|covariate| {
             let mut declaration =
-                crate::simulator::equation::metadata::Covariate::new(covariate.name.clone());
+                crate::simulator::equation::metadata::CovariateSpec::new(covariate.name.clone());
             if let Some(interpolation) = covariate.interpolation {
                 declaration = declaration.with_interpolation(interpolation);
             }

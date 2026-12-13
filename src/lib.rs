@@ -120,7 +120,6 @@ mod test_fixtures;
 
 //extension traits
 pub use crate::data::builder::SubjectBuilderExt;
-pub use crate::data::Interpolation::*;
 pub use crate::data::*;
 pub use crate::optimize::effect::{estimate_effect_2, estimate_effect_3};
 pub use crate::optimize::parameters::ParameterOptimizer;
@@ -341,7 +340,7 @@ pub mod prelude {
         builder::SubjectBuilderExt,
         error_model::{AssayErrorModel, AssayErrorModels, ErrorPoly},
         event::{AUCMethod, BLQRule, OutputLabel, Route},
-        Covariates, Data, Event, Interpolation, Occasion, Subject,
+        Covariates, Data, Event, Occasion, Subject,
     };
 
     // NCA extension traits (provides .nca(), .nca_all(), etc. on data types)

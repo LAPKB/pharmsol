@@ -233,7 +233,7 @@ fn handwritten_analytical_metadata_exposes_name_lookup() {
         .with_metadata(
             super::super::metadata::new("one_cmt_analytical")
                 .parameters(["ke", "v"])
-                .covariates([super::super::Covariate::continuous("wt")])
+                .covariates([super::super::CovariateSpec::continuous("wt")])
                 .states(["central"])
                 .outputs(["cp"])
                 .route(super::super::Route::infusion("iv").to_state("central")),

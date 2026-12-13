@@ -467,8 +467,8 @@ fn handwritten_covariate_sde() -> equation::SDE {
                 "base_central",
             ])
             .covariates([
-                equation::Covariate::continuous("wt"),
-                equation::Covariate::continuous("renal"),
+                equation::CovariateSpec::continuous("wt"),
+                equation::CovariateSpec::continuous("renal"),
             ])
             .states(["gut", "central"])
             .outputs(["cp"])

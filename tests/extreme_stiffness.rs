@@ -993,7 +993,7 @@ fn locf_integral_model(solver: OdeSolver) -> equation::ODE {
     .with_solver(solver)
     .with_metadata(
         equation::metadata::new("locf_integral")
-            .covariates([equation::Covariate::locf("cov_rate")])
+            .covariates([equation::CovariateSpec::locf("cov_rate")])
             .states(["integral"])
             .outputs(["cp"]),
     )

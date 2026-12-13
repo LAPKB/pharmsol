@@ -48,6 +48,7 @@ pub struct RuntimeModelInfo {
 
 /// Metadata for one compiled covariate.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct RuntimeCovariateInfo {
     /// Public covariate name.
     pub name: String,
@@ -55,6 +56,21 @@ pub struct RuntimeCovariateInfo {
     pub index: usize,
     /// Optional interpolation policy declared for this covariate.
     pub interpolation: Option<CovariateInterpolation>,
+}
+
+impl RuntimeCovariateInfo {
+    /// Create covariate metadata for a compiled model.
+    pub fn new(
+        name: impl Into<String>,
+        index: usize,
+        interpolation: Option<CovariateInterpolation>,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            index,
+            interpolation,
+        }
+    }
 }
 
 /// Metadata for one compiled state.

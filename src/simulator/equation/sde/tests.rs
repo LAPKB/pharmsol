@@ -1,5 +1,5 @@
 use super::*;
-use crate::simulator::equation::{self, Covariate, Route};
+use crate::simulator::equation::{self, CovariateSpec, Route};
 use crate::simulator::equation::{AttachMetadataError, ModelMetadataError};
 use crate::simulator::Drift;
 use crate::SubjectBuilderExt;
@@ -54,7 +54,7 @@ fn handwritten_sde_metadata_exposes_name_lookup_and_particles() {
         .with_metadata(
             equation::metadata::new("one_cmt_sde")
                 .parameters(["ke", "v"])
-                .covariates([Covariate::continuous("wt")])
+                .covariates([CovariateSpec::continuous("wt")])
                 .states(["central"])
                 .outputs(["cp"])
                 .route(Route::infusion("iv").to_state("central"))

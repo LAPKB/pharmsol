@@ -680,6 +680,7 @@ pub fn build_data(rows: impl IntoIterator<Item = DataRow>) -> Result<Data, DataE
 
 /// Errors returned while ingesting or exporting row-shaped data.
 #[derive(Error, Debug, Clone)]
+#[non_exhaustive]
 pub enum DataError {
     /// Error encountered when reading or writing CSV data
     #[error("CSV error: {0}")]
