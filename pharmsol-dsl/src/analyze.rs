@@ -7,9 +7,7 @@ use crate::diagnostic::{
     Applicability, Diagnostic, DiagnosticPhase, DiagnosticReport, DiagnosticSuggestion, Span,
     TextEdit, DSL_ANALYSIS_GENERIC,
 };
-use crate::name_match::{
-    common_prefix_len, edit_distance, is_high_confidence_match, is_single_adjacent_transposition,
-};
+use crate::name_match::{best_match, is_high_confidence_match};
 use crate::syntax;
 use crate::{ModelKind, RouteKind, MAX_CONST_USIZE, RATE_FUNCTION_NAME};
 
@@ -2821,49 +2819,19 @@ fn best_similar_name_assist(
     needle: &str,
     candidates: Vec<SimilarNameCandidate>,
 ) -> Option<AnalysisAssist> {
-    let original_needle = needle;
-    let needle = needle.to_ascii_lowercase();
-    let mut best: Option<((usize, usize, usize), AnalysisAssist)> = None;
-    let mut tied = false;
-
-    for candidate in candidates {
-        if candidate.lookup_name == original_needle {
-            continue;
-        }
-        let lookup = candidate.lookup_name.to_ascii_lowercase();
-        let distance = if is_single_adjacent_transposition(&needle, &lookup) {
-            1
-        } else {
-            edit_distance(&needle, &lookup)
-        };
-        let prefix = common_prefix_len(&needle, &lookup);
-        if !is_high_confidence_match(&needle, &lookup, distance, prefix) {
-            continue;
-        }
-        let score = (
-            distance,
-            usize::MAX - prefix,
-            needle.len().abs_diff(lookup.len()),
-        );
-        match &best {
-            None => {
-                best = Some((score, candidate.assist));
-                tied = false;
-            }
-            Some((best_score, _)) if score < *best_score => {
-                best = Some((score, candidate.assist));
-                tied = false;
-            }
-            Some((best_score, _)) if score == *best_score => tied = true,
-            _ => {}
-        }
-    }
-
-    if tied {
-        None
-    } else {
-        best.map(|(_, assist)| assist)
-    }
+    let index = best_match(
+        needle,
+        candidates
+            .iter()
+            .enumerate()
+            .filter(|(_, candidate)| candidate.lookup_name != needle)
+            .map(|(index, candidate)| (candidate.lookup_name.as_str(), index)),
+        is_high_confidence_match,
+    )?;
+    candidates
+        .into_iter()
+        .nth(index)
+        .map(|candidate| candidate.assist)
 }
 
 trait HasSpan {

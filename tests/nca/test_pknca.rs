@@ -72,7 +72,8 @@ mod tests {
             .observation(8.0, 2.3, 0)
             .observation(12.0, 0.7, 0)
             .observation(24.0, 0.05, 0)
-            .build();
+            .build()
+            .unwrap();
 
         let options = NCAOptions::default();
         let result = subject.nca(&options).expect("NCA should succeed");
@@ -106,7 +107,8 @@ mod tests {
             .observation(12.0, 3.1, 0)
             .observation(24.0, 0.8, 0)
             .observation(48.0, 0.05, 0)
-            .build();
+            .build()
+            .unwrap();
 
         let options = NCAOptions::default();
         let result = subject.nca(&options).expect("NCA should succeed");
@@ -139,7 +141,8 @@ mod tests {
             .observation(6.0, 0.5, 0)
             .observation(8.0, 0.2, 0)
             .observation(12.0, 0.03, 0)
-            .build();
+            .build()
+            .unwrap();
 
         let options = NCAOptions::default().with_route(Route::IVBolus);
         let result = subject.nca(&options).expect("NCA should succeed");
@@ -207,7 +210,8 @@ mod tests {
             .observation(8.0, 1.3, 0)
             .observation(12.0, 0.45, 0)
             .observation(24.0, 0.05, 0)
-            .build();
+            .build()
+            .unwrap();
 
         let options = NCAOptions::default().with_route(Route::IVBolus);
         let result = subject.nca(&options).expect("NCA should succeed");
@@ -274,7 +278,8 @@ mod tests {
             .observation(6.0, 2.5, 0)
             .observation(8.0, 1.25, 0)
             .observation(12.0, 0.3, 0)
-            .build();
+            .build()
+            .unwrap();
 
         let options = NCAOptions::default();
         let result = subject.nca(&options).expect("NCA should succeed");
@@ -310,7 +315,8 @@ mod tests {
             .observation(6.0, 3.0, 0)
             .observation(8.0, 1.5, 0)
             .observation(12.0, 0.4, 0)
-            .build();
+            .build()
+            .unwrap();
 
         let options = NCAOptions::default().with_auc_method(AUCMethod::Linear);
         let result = subject.nca(&options).expect("NCA should succeed");
@@ -342,7 +348,8 @@ mod tests {
             .observation(6.0, 3.0, 0)
             .observation(8.0, 1.5, 0)
             .observation(12.0, 0.4, 0)
-            .build();
+            .build()
+            .unwrap();
 
         let options = NCAOptions::default();
         let result = subject.nca(&options).expect("NCA should succeed");
@@ -374,7 +381,8 @@ mod tests {
             .observation(6.0, 3.0, 0)
             .observation(8.0, 1.5, 0)
             .observation(12.0, 0.4, 0)
-            .build();
+            .build()
+            .unwrap();
 
         let options = NCAOptions::default().with_auc_method(AUCMethod::LinLog);
         let result = subject.nca(&options).expect("NCA should succeed");
@@ -408,7 +416,8 @@ mod tests {
             .observation(4.0, 4.0, 0)
             .observation(6.0, 2.0, 0)
             .observation(8.0, 1.0, 0)
-            .build();
+            .build()
+            .unwrap();
 
         let options = NCAOptions::default();
         let result = subject.nca(&options).expect("NCA should succeed");
@@ -443,7 +452,8 @@ mod tests {
             .observation(24.0, 0.19, 0)
             .observation(36.0, 0.02, 0)
             .observation(48.0, 0.002, 0)
-            .build();
+            .build()
+            .unwrap();
 
         let options = NCAOptions::default();
         let result = subject.nca(&options).expect("NCA should succeed");
@@ -479,7 +489,8 @@ mod tests {
             .observation(6.0, 3.0, 0)
             .observation(8.0, 1.5, 0)
             .observation(12.0, 0.4, 0)
-            .build();
+            .build()
+            .unwrap();
 
         let options = NCAOptions::default().with_blq_rule(BLQRule::Exclude);
         let result = subject.nca(&options).expect("NCA should succeed");
@@ -509,7 +520,8 @@ mod tests {
             .observation(4.0, 4.0, 0)
             .observation(8.0, 2.0, 0)
             .censored_observation(12.0, 0.1, 0, Censor::BLOQ)
-            .build();
+            .build()
+            .unwrap();
 
         let options = NCAOptions::default().with_blq_rule(BLQRule::Positional);
         let result = subject.nca(&options).expect("NCA should succeed");
@@ -539,7 +551,8 @@ mod tests {
             .observation(8.0, 1.5, 0)
             .censored_observation(10.0, 0.5, 0, Censor::BLOQ)
             .censored_observation(12.0, 0.5, 0, Censor::BLOQ)
-            .build();
+            .build()
+            .unwrap();
 
         let options = NCAOptions::default().with_blq_rule(BLQRule::Exclude);
         let result = subject.nca(&options).expect("NCA should succeed");
@@ -571,7 +584,8 @@ mod tests {
             .observation(2.0, 12.0, 0)
             .observation(8.0, 3.0, 0)
             .observation(24.0, 0.2, 0)
-            .build();
+            .build()
+            .unwrap();
 
         let options = NCAOptions::default();
         let result = subject.nca(&options).expect("NCA should succeed");
@@ -597,7 +611,8 @@ mod tests {
             .observation(4.0, 10.0, 0)
             .observation(6.0, 6.0, 0)
             .observation(8.0, 3.0, 0)
-            .build();
+            .build()
+            .unwrap();
 
         let options = NCAOptions::default();
         let result = subject.nca(&options).expect("NCA should succeed");
@@ -632,7 +647,8 @@ mod tests {
             .observation(2.0, 8.0, 0)
             .observation(4.0, 5.0, 0)
             .observation(6.0, 3.0, 0)
-            .build();
+            .build()
+            .unwrap();
 
         let options = NCAOptions::default();
         let result = subject.nca(&options).expect("NCA should succeed");
@@ -667,7 +683,8 @@ mod tests {
             .observation(6.0, 4.0, 0)
             .observation(8.0, 2.3, 0)
             .observation(12.0, 0.8, 0)
-            .build();
+            .build()
+            .unwrap();
 
         let options = NCAOptions::default();
         let result = subject.nca(&options).expect("NCA should succeed");
@@ -699,7 +716,8 @@ mod tests {
             .observation(8.0, 3.5, 0)
             .observation(12.0, 1.5, 0)
             .observation(24.0, 0.3, 0)
-            .build();
+            .build()
+            .unwrap();
 
         let options = NCAOptions::default().with_auc_interval(2.0, 8.0);
         let result = subject.nca(&options).expect("NCA should succeed");
@@ -736,7 +754,8 @@ mod tests {
             .observation(8.0, 2.5, 0)
             .observation(12.0, 1.0, 0)
             .observation(24.0, 0.15, 0)
-            .build();
+            .build()
+            .unwrap();
 
         let options = NCAOptions::default();
         let result = subject.nca(&options).expect("NCA should succeed");
@@ -768,7 +787,8 @@ mod tests {
             .observation(4.0, 6.0, 0)
             .observation(6.0, 3.0, 0)
             .observation(8.0, 1.5, 0)
-            .build();
+            .build()
+            .unwrap();
 
         let options = NCAOptions::default();
         let result = subject.nca(&options).expect("NCA should succeed");
@@ -804,7 +824,8 @@ mod tests {
             .observation(48.0, 0.354, 0)
             .observation(72.0, 0.029, 0)
             .observation(96.0, 0.002, 0)
-            .build();
+            .build()
+            .unwrap();
 
         let options = NCAOptions::default();
         let result = subject.nca(&options).expect("NCA should succeed");
@@ -835,7 +856,8 @@ mod tests {
             .observation(4.0, 1.9, 0)
             .observation(6.0, 0.8, 0)
             .observation(8.0, 0.35, 0)
-            .build();
+            .build()
+            .unwrap();
 
         let options = NCAOptions::default().with_route(Route::IVBolus);
         let result = subject.nca(&options).expect("NCA should succeed");
@@ -874,7 +896,8 @@ mod tests {
             .observation(12.0, 2.8, 0)
             .observation(24.0, 0.9, 0)
             .observation(48.0, 0.1, 0)
-            .build();
+            .build()
+            .unwrap();
 
         let options = NCAOptions::default();
         let result = subject.nca(&options).expect("NCA should succeed");
@@ -911,7 +934,8 @@ mod tests {
             .observation(8.0, 3.5, 0)
             .observation(10.0, 2.2, 0)
             .observation(12.0, 1.5, 0)
-            .build();
+            .build()
+            .unwrap();
 
         let options = NCAOptions::default().with_tau(12.0);
         let result = subject.nca(&options).expect("NCA should succeed");
@@ -972,7 +996,8 @@ mod tests {
             .observation(12.0, 4.0, 0)
             .observation(18.0, 1.5, 0)
             .observation(24.0, 0.5, 0)
-            .build();
+            .build()
+            .unwrap();
 
         let options = NCAOptions::default().with_tau(24.0);
         let result = subject.nca(&options).expect("NCA should succeed");
@@ -1040,7 +1065,8 @@ mod tests {
             .observation(2.0, 3.6, 0)
             .observation(4.0, 1.3, 0)
             .observation(8.0, 0.17, 0)
-            .build();
+            .build()
+            .unwrap();
 
         let options = NCAOptions::default();
         let result = subject.nca(&options).expect("NCA should succeed");

@@ -28,6 +28,7 @@ fn single_dose_oral() -> Subject {
         .observation(12.0, 1.0, 0)
         .observation(24.0, 0.25, 0)
         .build()
+        .unwrap()
 }
 
 /// Create an IV bolus subject (high C0, dose to central)
@@ -43,6 +44,7 @@ fn iv_bolus_subject() -> Subject {
         .observation(8.0, 0.9, 0)
         .observation(12.0, 0.3, 0)
         .build()
+        .unwrap()
 }
 
 /// Create an IV infusion subject
@@ -58,6 +60,7 @@ fn iv_infusion_subject() -> Subject {
         .observation(12.0, 1.0, 0)
         .observation(24.0, 0.25, 0)
         .build()
+        .unwrap()
 }
 
 /// Create a steady-state profile subject
@@ -72,6 +75,7 @@ fn steady_state_subject() -> Subject {
         .observation(8.0, 5.5, 0)
         .observation(12.0, 5.0, 0)
         .build()
+        .unwrap()
 }
 
 /// Create a subject with BLQ values
@@ -88,6 +92,7 @@ fn blq_subject() -> Subject {
         .observation(12.0, 0.5, 0)
         .censored_observation(24.0, 0.1, 0, Censor::BLOQ) // BLQ with LOQ=0.1
         .build()
+        .unwrap()
 }
 
 /// Create a minimal subject (no dose)
@@ -98,6 +103,7 @@ fn no_dose_subject() -> Subject {
         .observation(2.0, 8.0, 0)
         .observation(4.0, 4.0, 0)
         .build()
+        .unwrap()
 }
 
 // ============================================================================
@@ -399,7 +405,8 @@ fn test_insufficient_observations() {
     let subject = Subject::builder("test")
         .bolus(0.0, 100.0, 0)
         .observation(1.0, 10.0, 0)
-        .build();
+        .build()
+        .unwrap();
 
     let results = subject.nca_all(&NCAOptions::default());
     // Should fail with insufficient data
@@ -417,7 +424,8 @@ fn test_all_zero_concentrations() {
         .observation(1.0, 0.0, 0)
         .observation(2.0, 0.0, 0)
         .observation(4.0, 0.0, 0)
-        .build();
+        .build()
+        .unwrap();
 
     let results = subject.nca_all(&NCAOptions::default());
     assert!(results[0].is_err(), "All zero concentrations should fail");
@@ -435,7 +443,8 @@ fn test_quality_warnings_lambda_z() {
         .observation(0.0, 0.0, 0)
         .observation(1.0, 10.0, 0)
         .observation(2.0, 8.0, 0)
-        .build();
+        .build()
+        .unwrap();
 
     let results = subject.nca_all(&NCAOptions::default());
     let result = results[0].as_ref().unwrap();
@@ -492,7 +501,8 @@ fn test_result_subject_id() {
         .observation(2.0, 8.0, 0)
         .observation(4.0, 4.0, 0)
         .observation(8.0, 2.0, 0)
-        .build();
+        .build()
+        .unwrap();
 
     let results = subject.nca_all(&NCAOptions::default());
     let result = results[0].as_ref().unwrap();
@@ -559,7 +569,8 @@ fn test_positional_blq_rule() {
         .observation(4.0, 4.0, 0)
         .observation(8.0, 2.0, 0)
         .censored_observation(12.0, 0.1, 0, Censor::BLOQ) // Last - keep as 0
-        .build();
+        .build()
+        .unwrap();
 
     // With positional BLQ handling
     let options = NCAOptions::default().with_blq_rule(BLQRule::Positional);
@@ -679,7 +690,8 @@ fn test_lambda_z_candidates_empty_for_insufficient_points() {
         .observation(0.0, 0.0, 0)
         .observation(1.0, 10.0, 0)
         .observation(2.0, 5.0, 0)
-        .build();
+        .build()
+        .unwrap();
 
     let options = NCAOptions::default();
     let occasion = &subject.occasions()[0];
@@ -770,7 +782,8 @@ fn test_nca_error_on_empty_outeq() {
     let subject = Subject::builder("empty")
         .bolus(0.0, 100.0, 0)
         .observation(1.0, 10.0, 0)
-        .build();
+        .build()
+        .unwrap();
     let options = NCAOptions::default().with_outeq("99");
     let result = subject.nca(&options);
     assert!(result.is_err(), "nca() should fail for missing outeq");
@@ -789,6 +802,7 @@ fn labelled_subject(label: &str) -> Subject {
         .observation(4.0, 4.0, label)
         .observation(8.0, 1.0, label)
         .build()
+        .unwrap()
 }
 
 #[test]
@@ -863,7 +877,8 @@ fn test_nca_selects_between_two_outputs() {
         .observation(4.0, 2.0, "metabolite")
         .observation(8.0, 1.0, "cp")
         .observation(8.0, 0.5, "metabolite")
-        .build();
+        .build()
+        .unwrap();
 
     let parent = subject
         .nca(&NCAOptions::default().with_outeq("cp"))
@@ -965,7 +980,8 @@ fn test_nca_with_dose_matches_subject() {
         .observation(8.0, 2.0, 0)
         .observation(12.0, 1.0, 0)
         .observation(24.0, 0.25, 0)
-        .build();
+        .build()
+        .unwrap();
     let profile_result = profile
         .nca_with_dose(100.0, Route::Extravascular, None, &options)
         .unwrap();
@@ -997,7 +1013,8 @@ fn test_nca_with_dose_no_dose() {
         .observation(1.0, 10.0, 0)
         .observation(4.0, 5.0, 0)
         .observation(8.0, 1.0, 0)
-        .build();
+        .build()
+        .unwrap();
     let options = NCAOptions::default().with_route(Route::Extravascular);
     let result = profile.nca(&options).unwrap();
 
@@ -1019,12 +1036,14 @@ fn test_population_error_isolation() {
         .observation(2.0, 8.0, 0)
         .observation(4.0, 4.0, 0)
         .observation(8.0, 2.0, 0)
-        .build();
+        .build()
+        .unwrap();
 
     let bad = Subject::builder("bad")
         .bolus(0.0, 100.0, 0)
         // No observations → will fail
-        .build();
+        .build()
+        .unwrap();
 
     let data = Data::new(vec![good, bad]);
     let opts = NCAOptions::default();

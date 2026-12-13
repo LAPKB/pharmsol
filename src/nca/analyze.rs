@@ -441,7 +441,8 @@ mod tests {
             .observation(8.0, 2.0, 0)
             .observation(12.0, 1.0, 0)
             .observation(24.0, 0.25, 0)
-            .build();
+            .build()
+            .unwrap();
         let occ = &subject.occasions()[0];
         Profile::from_occasion(occ, &"0".into(), &BLQRule::Exclude).unwrap()
     }

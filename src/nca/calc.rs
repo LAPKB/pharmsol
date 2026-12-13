@@ -67,7 +67,8 @@ impl From<LambdaZResult> for RegressionStats {
 ///     .observation(1.0, 10.0, 0)
 ///     .observation(4.0, 5.0, 0)
 ///     .observation(8.0, 2.0, 0)
-///     .build();
+///     .build()
+///     .unwrap();
 ///
 /// // Inspect λz candidates via NCA result
 /// let result = subject.nca(&NCAOptions::default())?;
@@ -760,7 +761,8 @@ mod tests {
             .observation(4.0, 4.0, 0)
             .observation(8.0, 2.0, 0)
             .observation(12.0, 1.0, 0)
-            .build();
+            .build()
+            .unwrap();
         let occ = &subject.occasions()[0];
         Profile::from_occasion(occ, &"0".into(), &BLQRule::Exclude).unwrap()
     }
@@ -897,7 +899,8 @@ mod tests {
             .observation(0.5, 20.0, 0)
             .observation(1.0, 10.0, 0)
             .observation(4.0, 1.0, 0)
-            .build();
+            .build()
+            .unwrap();
         let occ = &subject.occasions()[0];
         let profile = Profile::from_occasion(occ, &"0".into(), &BLQRule::Exclude).unwrap();
         let result = c0_logslope(&profile);
@@ -914,7 +917,8 @@ mod tests {
             .observation(0.0, 0.0, 0)
             .observation(1.0, 10.0, 0)
             .observation(2.0, 5.0, 0)
-            .build();
+            .build()
+            .unwrap();
         let occ = &subject.occasions()[0];
         let profile = Profile::from_occasion(occ, &"0".into(), &BLQRule::Exclude).unwrap();
         let result = c0_logslope(&profile);
@@ -927,7 +931,8 @@ mod tests {
             .bolus(0.0, 100.0, 1)
             .observation(1.0, 10.0, 0)
             .observation(2.0, 10.0, 0)
-            .build();
+            .build()
+            .unwrap();
         let occ = &subject.occasions()[0];
         let profile = Profile::from_occasion(occ, &"0".into(), &BLQRule::Exclude).unwrap();
         let result = c0_logslope(&profile);
@@ -980,7 +985,8 @@ mod tests {
             .observation(0.5, 40.0, 0)
             .observation(1.0, 30.0, 0)
             .observation(4.0, 10.0, 0)
-            .build();
+            .build()
+            .unwrap();
         let occ = &subject.occasions()[0];
         let profile = Profile::from_occasion(occ, &"0".into(), &BLQRule::Exclude).unwrap();
         let methods = vec![C0Method::Observed, C0Method::LogSlope, C0Method::FirstConc];

@@ -2,7 +2,8 @@
 //!
 //! [`Analytical`] pairs an [`AnalyticalModel`] with a prediction cache. Between
 //! events the state is advanced in closed form, split at every infusion start
-//! and stop so each step sees constant rates.
+//! and stop and at every change of a carry-forward covariate, so each step
+//! sees constant rates and covariates.
 
 pub mod one_compartment_cl_models;
 pub mod one_compartment_models;
@@ -38,7 +39,10 @@ use crate::{data::Covariates, Occasion, PharmsolError, Subject};
 
 /// Model functions for an [`Analytical`] equation.
 pub trait AnalyticalModel: Model {
-    /// Advance `x` by `dt`, ending at `time`, with constant infusion `rates`.
+    /// Advance `x` by `dt`, starting at `time`, with constant infusion `rates`.
+    ///
+    /// Carry-forward covariates are constant on `[time, time + dt)`, so
+    /// reading them at `time` gives their value for the whole step.
     ///
     /// `p` is reset to the support point at each event and carries over
     /// between the steps of one event interval, so secondary equations may
@@ -154,6 +158,7 @@ impl<M: AnalyticalModel> Analytical<M> {
         let covariates = occasion.covariates();
         let mut ws = self.model.workspace();
         let schedule = prepare_occasion(&self.model, &mut ws, occasion, p)?;
+        let discontinuities = covariates.ode_discontinuity_times()?;
         let mut x = V::zeros(self.model.nstates(), NalgebraContext::new());
         self.model.init(&mut ws, 0.0, p, covariates, &mut x)?;
 
@@ -194,6 +199,7 @@ impl<M: AnalyticalModel> Analytical<M> {
                     p,
                     covariates,
                     &schedule.infusions,
+                    &discontinuities,
                     step.time(),
                     next.time(),
                     scratch,
@@ -203,7 +209,8 @@ impl<M: AnalyticalModel> Analytical<M> {
         Ok(())
     }
 
-    /// Advance `x` from `start` to `end`, splitting at infusion boundaries.
+    /// Advance `x` from `start` to `end`, splitting at infusion boundaries and
+    /// at the covariate `discontinuities`.
     #[allow(clippy::too_many_arguments)]
     fn advance(
         &self,
@@ -212,6 +219,7 @@ impl<M: AnalyticalModel> Analytical<M> {
         p: &V,
         covariates: &Covariates,
         infusions: &[InfusionDose],
+        discontinuities: &[f64],
         start: f64,
         end: f64,
         scratch: &mut Scratch,
@@ -231,6 +239,12 @@ impl<M: AnalyticalModel> Analytical<M> {
                 breakpoints.push(finish);
             }
         }
+        breakpoints.extend(
+            discontinuities
+                .iter()
+                .copied()
+                .filter(|&time| time > start && time < end),
+        );
         breakpoints.sort_by(|a, b| a.total_cmp(b));
         breakpoints.dedup_by(|a, b| (*a - *b).abs() < 1e-12);
 
@@ -238,9 +252,11 @@ impl<M: AnalyticalModel> Analytical<M> {
         for segment in breakpoints.windows(2) {
             let (from, to) = (segment[0], segment[1]);
             fill_segment_rates(infusions, from, to, &mut scratch.rates);
+            // Evaluated at the segment start, where carry-forward covariates
+            // already hold the value they keep until `to`.
             self.model.step(
                 ws,
-                to,
+                from,
                 to - from,
                 x,
                 &mut scratch.p,

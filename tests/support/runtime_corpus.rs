@@ -231,6 +231,7 @@ impl CorpusCase {
                     .missing_observation(7.0, "cp")
                     .missing_observation(9.0, "cp")
                     .build()
+                    .unwrap()
             }
             Self::OdeFull => {
                 model
@@ -274,6 +275,7 @@ impl CorpusCase {
                     .covariate("renal", 0.0, 95.0)
                     .covariate("renal", 8.0, 72.0)
                     .build()
+                    .unwrap()
             }
             Self::Analytical => {
                 model
@@ -291,6 +293,7 @@ impl CorpusCase {
                     .missing_observation(2.0, "cp")
                     .missing_observation(4.0, "cp")
                     .build()
+                    .unwrap()
             }
             Self::AnalyticalFull => {
                 model
@@ -334,6 +337,7 @@ impl CorpusCase {
                     .covariate("renal", 0.0, 95.0)
                     .covariate("renal", 8.0, 72.0)
                     .build()
+                    .unwrap()
             }
             Self::Sde => {
                 model
@@ -352,6 +356,7 @@ impl CorpusCase {
                     .missing_observation(2.0, "cp")
                     .missing_observation(4.0, "cp")
                     .build()
+                    .unwrap()
             }
         };
 
@@ -579,7 +584,7 @@ fn reference_ode_predictions() -> Result<SubjectPredictions, Box<dyn Error>> {
     .with_metadata(
         equation::metadata::new(CorpusCase::Ode.label())
             .parameters(["ka", "cl", "v", "tlag", "f_oral"])
-            .covariates([equation::Covariate::continuous("wt")])
+            .covariates([equation::CovariateSpec::continuous("wt")])
             .states(["depot", "central"])
             .outputs(["cp"])
             .routes([
@@ -605,7 +610,8 @@ fn reference_ode_predictions() -> Result<SubjectPredictions, Box<dyn Error>> {
         .missing_observation(6.0, "cp")
         .missing_observation(7.0, "cp")
         .missing_observation(9.0, "cp")
-        .build();
+        .build()
+        .unwrap();
     let parameters = Parameters::with_model(
         &model,
         [
@@ -745,8 +751,8 @@ fn reference_ode_full_predictions() -> Result<SubjectPredictions, Box<dyn Error>
                 "base_peripheral",
             ])
             .covariates([
-                equation::Covariate::continuous("wt"),
-                equation::Covariate::continuous("renal"),
+                equation::CovariateSpec::continuous("wt"),
+                equation::CovariateSpec::continuous("renal"),
             ])
             .states(["depot", "central", "peripheral"])
             .outputs(["cp"])
@@ -782,7 +788,8 @@ fn reference_ode_full_predictions() -> Result<SubjectPredictions, Box<dyn Error>
         .covariate("wt", 8.0, 74.0)
         .covariate("renal", 0.0, 95.0)
         .covariate("renal", 8.0, 72.0)
-        .build();
+        .build()
+        .unwrap();
     let parameters = Parameters::with_model(
         &model,
         [
@@ -846,7 +853,8 @@ fn reference_analytical_predictions() -> Result<SubjectPredictions, Box<dyn Erro
         .missing_observation(1.0, "cp")
         .missing_observation(2.0, "cp")
         .missing_observation(4.0, "cp")
-        .build();
+        .build()
+        .unwrap();
     let parameters = Parameters::with_model(
         &model,
         [
@@ -911,8 +919,8 @@ fn reference_analytical_full_predictions() -> Result<SubjectPredictions, Box<dyn
                 "base_central",
             ])
             .covariates([
-                equation::Covariate::continuous("wt"),
-                equation::Covariate::continuous("renal"),
+                equation::CovariateSpec::continuous("wt"),
+                equation::CovariateSpec::continuous("renal"),
             ])
             .states(["gut", "central"])
             .outputs(["cp"])
@@ -944,7 +952,8 @@ fn reference_analytical_full_predictions() -> Result<SubjectPredictions, Box<dyn
         .covariate("wt", 8.0, 74.0)
         .covariate("renal", 0.0, 95.0)
         .covariate("renal", 8.0, 72.0)
-        .build();
+        .build()
+        .unwrap();
     let parameters = Parameters::with_model(
         &model,
         [
@@ -1002,7 +1011,7 @@ fn reference_sde_predictions() -> Result<Array2<Prediction>, Box<dyn Error>> {
         equation::metadata::new(CorpusCase::Sde.label())
             .kind(equation::ModelKind::Sde)
             .parameters(["ka", "ke0", "kcp", "kpc", "vol", "ske"])
-            .covariates([equation::Covariate::locf("wt")])
+            .covariates([equation::CovariateSpec::locf("wt")])
             .states(["depot", "central", "peripheral", "ke_latent"])
             .outputs(["cp"])
             .route(
@@ -1021,7 +1030,8 @@ fn reference_sde_predictions() -> Result<Array2<Prediction>, Box<dyn Error>> {
         .missing_observation(1.0, "cp")
         .missing_observation(2.0, "cp")
         .missing_observation(4.0, "cp")
-        .build();
+        .build()
+        .unwrap();
     let parameters = Parameters::with_model(
         &model,
         [

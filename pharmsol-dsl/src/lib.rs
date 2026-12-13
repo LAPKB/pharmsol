@@ -44,6 +44,10 @@
 //! - [`diagnostic`] for spans, diagnostic codes, and rendered reports.
 //! - [`execution`] for the ready-to-run model consumed by the JIT backend.
 //!
+//! Categorical covariates share one vocabulary across the DSL, the data layer
+//! and Rust models: [`Level`], [`LevelSpec`], [`LevelSet`], [`CovariateKind`],
+//! [`canonical_label`] and [`is_numeric_label`].
+//!
 //! Runtime-only pharmacometric functions include five-argument
 //! `estimate_effect_2(u, v, alpha, h1, h2)` and ten-argument
 //! `estimate_effect_3(a, b, c, alpha12, alpha13, alpha23, alpha123, h1, h2, h3)`. Both
@@ -111,6 +115,7 @@ mod analyze;
 mod authoring;
 pub mod diagnostic;
 pub mod execution;
+mod levels;
 mod lexer;
 mod name_match;
 mod parser;
@@ -130,6 +135,10 @@ pub use analyze::{analyze_model, analyze_module, AnalysisError};
 pub use diagnostic::*;
 pub use execution::{
     compile_analyzed_model, compile_analyzed_module, CompileError, ExecutionModel, ExecutionModule,
+};
+pub use levels::{
+    canonical_label, is_numeric_label, CovariateKind, Level, LevelError, LevelSet, LevelSetError,
+    LevelSpec,
 };
 pub use parser::{parse_model, parse_module, MAX_NESTING_DEPTH};
 pub use pipeline::{compile_model, compile_module, DslError};

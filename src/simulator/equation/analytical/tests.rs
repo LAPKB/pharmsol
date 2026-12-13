@@ -30,7 +30,8 @@ impl SubjectInfo {
                 .missing_observation(28.0, 0)
                 .missing_observation(32.0, 0)
                 .missing_observation(36.0, 0)
-                .build(),
+                .build()
+                .unwrap(),
 
             SubjectInfo::OralInfusionDosage => Subject::builder("id1")
                 .bolus(0.0, 100.0, 1)
@@ -55,7 +56,8 @@ impl SubjectInfo {
                 .missing_observation(52.0, 0)
                 .missing_observation(56.0, 0)
                 .missing_observation(60.0, 0)
-                .build(),
+                .build()
+                .unwrap(),
         }
     }
 }
@@ -87,7 +89,8 @@ fn secondary_equations_accumulate_within_single_solve() {
         .bolus(0.0, 0.0, 0)
         .infusion(0.25, 1.0, 0, 0.25)
         .observation(1.0, 0.0, 0)
-        .build();
+        .build()
+        .unwrap();
 
     let predictions = analytical
         .predict(&subject, &crate::parameters::dense([1.0]))
@@ -121,7 +124,8 @@ fn infusion_inputs_match_state_dimension() {
     let subject = Subject::builder("inf")
         .infusion(0.0, 4.0, 3, 1.0)
         .observation(1.0, 0.0, 0)
-        .build();
+        .build()
+        .unwrap();
 
     let predictions = analytical
         .predict(&subject, &crate::parameters::dense([0.0]))
@@ -165,7 +169,8 @@ fn log_likelihood_matrix_reuses_cached_predictions() {
         .bolus(0.0, 100.0, 0)
         .observation(1.0, 4.0, 0)
         .observation(2.0, 3.5, 0)
-        .build()]);
+        .build()
+        .unwrap()]);
     let support_points = array![[0.2, 20.0], [0.3, 25.0]];
     let error_models = AssayErrorModels::new()
         .add(
@@ -233,7 +238,7 @@ fn handwritten_analytical_metadata_exposes_name_lookup() {
         .with_metadata(
             super::super::metadata::new("one_cmt_analytical")
                 .parameters(["ke", "v"])
-                .covariates([super::super::Covariate::continuous("wt")])
+                .covariates([super::super::CovariateSpec::continuous("wt")])
                 .states(["central"])
                 .outputs(["cp"])
                 .route(super::super::Route::infusion("iv").to_state("central")),
@@ -282,7 +287,8 @@ fn handwritten_analytical_metadata_resolves_numeric_labels_by_exact_name() {
     let numeric = Subject::builder("numeric")
         .infusion(0.0, 100.0, "1", 1.0)
         .observation(1.0, 0.0, "1")
-        .build();
+        .build()
+        .unwrap();
     let prediction = analytical
         .predict(&numeric, &crate::parameters::dense([]))
         .expect("numeric labels should resolve by exact name")
@@ -295,11 +301,13 @@ fn handwritten_analytical_metadata_resolves_numeric_labels_by_exact_name() {
         Subject::builder("prefixed_input")
             .infusion(0.0, 100.0, "input_1", 1.0)
             .observation(1.0, 0.0, "1")
-            .build(),
+            .build()
+            .unwrap(),
         Subject::builder("prefixed_output")
             .infusion(0.0, 100.0, "1", 1.0)
             .observation(1.0, 0.0, "outeq_1")
-            .build(),
+            .build()
+            .unwrap(),
     ] {
         assert!(analytical
             .predict(&prefixed, &crate::parameters::dense([]))

@@ -333,7 +333,8 @@ mod tests {
             .observation(8.0, 2.0, 0)
             .observation(12.0, 1.0, 0)
             .observation(24.0, 0.25, 0)
-            .build();
+            .build()
+            .unwrap();
 
         // IV: higher exposure, same dose
         let iv = Subject::builder("iv")
@@ -345,7 +346,8 @@ mod tests {
             .observation(8.0, 2.5, 0)
             .observation(12.0, 1.25, 0)
             .observation(24.0, 0.3, 0)
-            .build();
+            .build()
+            .unwrap();
 
         let opts = NCAOptions::default();
         let oral_result = oral.nca(&opts).unwrap();
@@ -366,7 +368,8 @@ mod tests {
         let subject = Subject::builder("no_dose")
             .observation(1.0, 10.0, 0)
             .observation(2.0, 8.0, 0)
-            .build();
+            .build()
+            .unwrap();
 
         let opts = NCAOptions::default();
         let result = subject.nca(&opts).unwrap();
@@ -405,7 +408,8 @@ mod tests {
             .observation(8.0, 4.0, 0)
             .observation(12.0, 2.0, 0)
             .observation(24.0, 0.5, 0)
-            .build();
+            .build()
+            .unwrap();
 
         // Metabolite: lower exposure
         let metabolite = Subject::builder("metabolite")
@@ -417,7 +421,8 @@ mod tests {
             .observation(8.0, 2.0, 0)
             .observation(12.0, 1.0, 0)
             .observation(24.0, 0.25, 0)
-            .build();
+            .build()
+            .unwrap();
 
         let opts = NCAOptions::default();
         let p = parent.nca(&opts).unwrap();
@@ -442,7 +447,8 @@ mod tests {
             .observation(8.0, 2.0, 0)
             .observation(12.0, 1.0, 0)
             .observation(24.0, 0.25, 0)
-            .build();
+            .build()
+            .unwrap();
 
         let ref_subj = Subject::builder("ref")
             .bolus(0.0, 100.0, 0)
@@ -453,7 +459,8 @@ mod tests {
             .observation(8.0, 2.0, 0)
             .observation(12.0, 1.0, 0)
             .observation(24.0, 0.25, 0)
-            .build();
+            .build()
+            .unwrap();
 
         let opts = NCAOptions::default();
         let test_r = test_subj.nca(&opts).unwrap();

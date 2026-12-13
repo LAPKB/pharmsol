@@ -399,6 +399,7 @@ fn shared_input_prediction_subject() -> Subject {
         .missing_observation(7.0, "cp")
         .missing_observation(8.0, "cp")
         .build()
+        .unwrap()
 }
 
 fn dsl_metadata_view(src: &str) -> MetadataParityView {
@@ -612,7 +613,7 @@ fn handwritten_ode_macro_model() -> equation::ODE {
     .with_metadata(
         equation::metadata::new("one_cmt_oral_covariate_parity")
             .parameters(["ka", "cl", "v", "tlag", "f_oral"])
-            .covariates([equation::Covariate::continuous("wt")])
+            .covariates([equation::CovariateSpec::continuous("wt")])
             .states(["depot", "central"])
             .outputs(["cp"])
             .route(
@@ -645,7 +646,7 @@ fn handwritten_ode_model() -> equation::ODE {
     .with_metadata(
         equation::metadata::new("one_cmt_oral_iv")
             .parameters(["ka", "cl", "v", "tlag", "f_oral"])
-            .covariates([equation::Covariate::continuous("wt")])
+            .covariates([equation::CovariateSpec::continuous("wt")])
             .states(["depot", "central"])
             .outputs(["cp"])
             .routes([
@@ -1049,7 +1050,7 @@ fn handwritten_sde_model() -> equation::SDE {
         equation::metadata::new("one_cmt_sde_parity")
             .kind(ModelKind::Sde)
             .parameters(["ka", "ke", "v", "sigma"])
-            .covariates([equation::Covariate::locf("wt")])
+            .covariates([equation::CovariateSpec::locf("wt")])
             .states(["depot", "central"])
             .outputs(["cp"])
             .route(
@@ -1119,7 +1120,7 @@ fn mismatched_ode_model() -> equation::ODE {
     .with_metadata(
         equation::metadata::new("one_cmt_oral_iv")
             .parameters(["ka", "cl", "v", "tlag", "f_oral"])
-            .covariates([equation::Covariate::continuous("wt")])
+            .covariates([equation::CovariateSpec::continuous("wt")])
             .states(["depot", "central"])
             .outputs(["cp"])
             .routes([
@@ -1388,7 +1389,8 @@ fn ode_runtime_jit_applies_explicit_infusion_scale_once() {
     let subject = Subject::builder("scaled-infusion")
         .infusion(0.0, 100.0, "iv", 1.0)
         .missing_observation(1.0, "cp")
-        .build();
+        .build()
+        .unwrap();
     let predictions = match model
         .predict(&subject, &parameters)
         .expect("scaled infusion should simulate")
@@ -1715,7 +1717,8 @@ fn ode_runtime_jit_preserves_mixed_output_labels() {
         .missing_observation(0.5, "cp")
         .missing_observation(0.5, "0")
         .missing_observation(0.5, "1")
-        .build();
+        .build()
+        .unwrap();
     let support_point =
         pharmsol::Parameters::with_model(&runtime_model, [("ke", 0.2), ("v", 10.0)])
             .expect("valid named parameters");
@@ -1747,7 +1750,8 @@ fn ode_runtime_jit_rejects_undeclared_numeric_output_labels_even_when_dense_inde
     let subject = Subject::builder("runtime-undeclared-numeric-output")
         .infusion(0.0, 100.0, "iv", 1.0)
         .missing_observation(0.5, "10")
-        .build();
+        .build()
+        .unwrap();
     let support_point =
         pharmsol::Parameters::with_model(&runtime_model, [("ke", 0.2), ("v", 10.0)])
             .expect("valid named parameters");
@@ -1772,7 +1776,8 @@ fn ode_runtime_jit_rejects_undeclared_numeric_input_labels_even_when_dense_index
     let subject = Subject::builder("runtime-undeclared-numeric-input")
         .bolus(0.0, 100.0, "10")
         .missing_observation(0.5, "cp")
-        .build();
+        .build()
+        .unwrap();
     let support_point =
         pharmsol::Parameters::with_model(&runtime_model, [("ke", 0.2), ("v", 10.0)])
             .expect("valid named parameters");

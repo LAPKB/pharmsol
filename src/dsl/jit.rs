@@ -1545,7 +1545,8 @@ out(cp) = central / v ~ continuous()
             .observation(7.0, 0.0, "cp")
             .observation(8.0, 0.0, "cp")
             .observation(9.0, 0.0, "cp")
-            .build();
+            .build()
+            .unwrap();
 
         let reference_subject = Subject::builder("ode")
             .bolus(0.0, 120.0, 0)
@@ -1557,7 +1558,8 @@ out(cp) = central / v ~ continuous()
             .observation(7.0, 0.0, 0)
             .observation(8.0, 0.0, 0)
             .observation(9.0, 0.0, 0)
-            .build();
+            .build()
+            .unwrap();
 
         let support = Parameters::with_model(
             &crate::dsl::CompiledRuntimeModel::Ode(jit.clone()),
@@ -1654,7 +1656,8 @@ out(cp) = central / v ~ continuous()
             .observation(2.0, 0.0, "cp")
             .observation(3.0, 0.0, "cp")
             .observation(4.0, 0.0, "cp")
-            .build();
+            .build()
+            .unwrap();
 
         let reference_subject = Subject::builder("ode")
             .bolus(0.0, 500.0, 0)
@@ -1664,7 +1667,8 @@ out(cp) = central / v ~ continuous()
             .observation(2.0, 0.0, 0)
             .observation(3.0, 0.0, 0)
             .observation(4.0, 0.0, 0)
-            .build();
+            .build()
+            .unwrap();
 
         let support = Parameters::with_model(
             &crate::dsl::CompiledRuntimeModel::Ode(jit.clone()),
@@ -1774,7 +1778,8 @@ model shared_label_canonical {
             .observation(2.0, 0.0, "cp")
             .observation(3.0, 0.0, "cp")
             .observation(4.0, 0.0, "cp")
-            .build();
+            .build()
+            .unwrap();
         let support = Parameters::with_model(
             &crate::dsl::CompiledRuntimeModel::Ode(authoring_jit.clone()),
             [("ke", 0.2), ("v", 10.0), ("tlag", 0.25)],
@@ -1852,7 +1857,8 @@ out(cp) = central / v ~ continuous()
             .observation(2.0, 0.0, "cp")
             .observation(3.0, 0.0, "cp")
             .observation(4.0, 0.0, "cp")
-            .build();
+            .build()
+            .unwrap();
 
         // The reference uses infusion ordinal 1 for `1` (its declared
         // slot) and infusion ordinal 0 for `2`; if the runtime resolved
@@ -1867,7 +1873,8 @@ out(cp) = central / v ~ continuous()
             .observation(2.0, 0.0, 0)
             .observation(3.0, 0.0, 0)
             .observation(4.0, 0.0, 0)
-            .build();
+            .build()
+            .unwrap();
 
         let support = Parameters::with_model(
             &crate::dsl::CompiledRuntimeModel::Ode(jit.clone()),
@@ -1949,7 +1956,8 @@ out(cp) = central / v ~ continuous()
         let wrong_infusion = Subject::builder("ode")
             .infusion(0.0, 100.0, "oral", 2.0)
             .observation(1.0, 0.0, "cp")
-            .build();
+            .build()
+            .unwrap();
         let err = jit
             .predict(&wrong_infusion, &support)
             .expect_err("infusion of bolus-only label must fail");
@@ -1962,7 +1970,8 @@ out(cp) = central / v ~ continuous()
         let wrong_bolus = Subject::builder("ode")
             .bolus(0.0, 100.0, "iv")
             .observation(1.0, 0.0, "cp")
-            .build();
+            .build()
+            .unwrap();
         let err = jit
             .predict(&wrong_bolus, &support)
             .expect_err("bolus of infusion-only label must fail");
@@ -1975,7 +1984,8 @@ out(cp) = central / v ~ continuous()
         let unknown = Subject::builder("ode")
             .infusion(0.0, 100.0, "missing", 2.0)
             .observation(1.0, 0.0, "cp")
-            .build();
+            .build()
+            .unwrap();
         let err = jit
             .predict(&unknown, &support)
             .expect_err("unknown label must fail");
@@ -2017,7 +2027,8 @@ out(cp) = central / v ~ continuous()
         let numeric_subject = Subject::builder("ode")
             .infusion(0.0, 100.0, 1, 2.0)
             .observation(1.0, 0.0, "cp")
-            .build();
+            .build()
+            .unwrap();
         jit.predict(&numeric_subject, &support)
             .expect("declared numeric label must resolve");
 
@@ -2027,7 +2038,8 @@ out(cp) = central / v ~ continuous()
             let missing_subject = Subject::builder("ode")
                 .infusion(0.0, 100.0, label, 2.0)
                 .observation(1.0, 0.0, "cp")
-                .build();
+                .build()
+                .unwrap();
             let err = jit
                 .predict(&missing_subject, &support)
                 .expect_err("undeclared label must fail");
@@ -2072,7 +2084,8 @@ out(cp) = central / v ~ continuous()
             .missing_observation(12.0 - 16.0 * ulp, "cp")
             .missing_observation(12.0 + 16.0 * ulp, "cp")
             .missing_observation(24.0, "cp")
-            .build();
+            .build()
+            .unwrap();
         let support = Parameters::with_model(
             &crate::dsl::CompiledRuntimeModel::Ode(jit.clone()),
             [("ke", 0.3), ("v", 50.0)],
@@ -2199,7 +2212,8 @@ out(cp) = central / v ~ continuous()
             .missing_observation(6.0, "cp")
             .missing_observation(7.0, "cp")
             .missing_observation(9.0, "cp")
-            .build();
+            .build()
+            .unwrap();
 
         let reference_subject = Subject::builder("ode")
             .covariate("wt", 0.0, 70.0)
@@ -2211,7 +2225,8 @@ out(cp) = central / v ~ continuous()
             .missing_observation(6.0, 0)
             .missing_observation(7.0, 0)
             .missing_observation(9.0, 0)
-            .build();
+            .build()
+            .unwrap();
 
         let support = Parameters::with_model(
             &crate::dsl::CompiledRuntimeModel::Ode(jit.clone()),
@@ -2314,7 +2329,8 @@ out(cp) = central / v ~ continuous()
             .missing_observation(1.0, "cp")
             .missing_observation(2.0, "cp")
             .missing_observation(4.0, "cp")
-            .build();
+            .build()
+            .unwrap();
 
         let reference_subject = Subject::builder("analytical")
             .bolus(0.0, 100.0, 0)
@@ -2322,7 +2338,8 @@ out(cp) = central / v ~ continuous()
             .missing_observation(1.0, 0)
             .missing_observation(2.0, 0)
             .missing_observation(4.0, 0)
-            .build();
+            .build()
+            .unwrap();
 
         let support = Parameters::with_model(&jit, [("ka", 1.0), ("ke", 0.15), ("v", 25.0)])
             .expect("valid named parameters");
@@ -2394,7 +2411,8 @@ model analytical_mixed {
             .missing_observation(1.0, "cp")
             .missing_observation(2.0, "cp")
             .missing_observation(4.0, "cp")
-            .build();
+            .build()
+            .unwrap();
 
         let reference_subject = Subject::builder("analytical")
             .bolus(0.0, 100.0, 0)
@@ -2402,7 +2420,8 @@ model analytical_mixed {
             .missing_observation(1.0, 0)
             .missing_observation(2.0, 0)
             .missing_observation(4.0, 0)
-            .build();
+            .build()
+            .unwrap();
 
         let jit_support = Parameters::with_model(&jit, [("ka", 1.0), ("v", 25.0), ("ke0", 0.15)])
             .expect("valid named parameters");
@@ -2486,7 +2505,7 @@ model analytical_mixed {
             equation::metadata::new("vanco_sde")
                 .kind(equation::ModelKind::Sde)
                 .parameters(["ka", "ke0", "kcp", "kpc", "vol", "ske"])
-                .covariates([equation::Covariate::locf("wt")])
+                .covariates([equation::CovariateSpec::locf("wt")])
                 .states(["depot", "central", "peripheral", "ke_latent"])
                 .outputs(["cp"])
                 .route(equation::Route::bolus("oral").to_state("depot"))
@@ -2502,7 +2521,8 @@ model analytical_mixed {
             .observation(1.0, 0.05, "cp")
             .observation(2.0, 0.045, "cp")
             .observation(4.0, 0.03, "cp")
-            .build();
+            .build()
+            .unwrap();
         let error_models = AssayErrorModels::new()
             .add(
                 "cp",
@@ -2552,7 +2572,8 @@ model analytical_mixed {
             .missing_observation(1.0, "cp")
             .missing_observation(2.0, "cp")
             .missing_observation(4.0, "cp")
-            .build();
+            .build()
+            .unwrap();
 
         let reference_subject = Subject::builder("sde")
             .covariate("wt", 0.0, 70.0)
@@ -2561,7 +2582,8 @@ model analytical_mixed {
             .missing_observation(1.0, 0)
             .missing_observation(2.0, 0)
             .missing_observation(4.0, 0)
-            .build();
+            .build()
+            .unwrap();
 
         let support = Parameters::with_model(
             &jit,

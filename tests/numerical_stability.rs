@@ -145,7 +145,7 @@ fn infusion_subject() -> Subject {
         builder = builder.missing_observation(time, "cp");
     }
 
-    builder.build()
+    builder.build().unwrap()
 }
 
 fn infusion_models() -> (equation::Analytical, equation::ODE) {
@@ -225,7 +225,7 @@ fn absorption_subject() -> Subject {
         builder = builder.missing_observation(time, "cp");
     }
 
-    builder.build()
+    builder.build().unwrap()
 }
 
 fn absorption_models() -> (equation::Analytical, equation::ODE) {
@@ -308,7 +308,7 @@ fn two_compartment_subject() -> Subject {
         builder = builder.missing_observation(time, "cp");
     }
 
-    builder.build()
+    builder.build().unwrap()
 }
 
 fn two_compartment_models() -> (equation::Analytical, equation::ODE) {

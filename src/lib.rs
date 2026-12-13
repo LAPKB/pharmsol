@@ -45,7 +45,7 @@
 //!     .infusion(0.0, 500.0, "iv", 0.5)
 //!     .missing_observation(0.5, "cp")
 //!     .missing_observation(1.0, "cp")
-//!     .build();
+//!     .build()?;
 //!
 //! let parameters = Parameters::with_model(&model, [("ke", 1.022), ("v", 194.0)])
 //!     .expect("valid named parameters");
@@ -120,7 +120,6 @@ mod test_fixtures;
 
 //extension traits
 pub use crate::data::builder::SubjectBuilderExt;
-pub use crate::data::Interpolation::*;
 pub use crate::data::*;
 pub use crate::optimize::effect::{estimate_effect_2, estimate_effect_3};
 pub use crate::optimize::parameters::ParameterOptimizer;
@@ -316,9 +315,10 @@ pub mod __macro_support {
 /// let subject = Subject::builder("patient_001")
 ///     .infusion(0.0, 100.0, "iv", 1.0)
 ///     .missing_observation(1.0, "cp")
-///     .build();
+///     .build()?;
 ///
 /// assert_eq!(subject.id(), "patient_001");
+/// # Ok::<(), PharmsolError>(())
 /// ```
 pub mod prelude {
 
@@ -328,6 +328,10 @@ pub mod prelude {
 
     // Data submodule for organized access and backward compatibility
     pub mod data {
+        pub use crate::data::{
+            canonical_label, is_numeric_label, CovariateInterpolation, CovariateKind, Level,
+            LevelError, LevelSet, LevelSetError, LevelSpec,
+        };
         pub use crate::data::{
             error_model::{AssayErrorModel, AssayErrorModels},
             parser::{read_pmetrics, DataError, DataRow, DataRowBuilder},
@@ -341,8 +345,9 @@ pub mod prelude {
         builder::SubjectBuilderExt,
         error_model::{AssayErrorModel, AssayErrorModels, ErrorPoly},
         event::{AUCMethod, BLQRule, OutputLabel, Route},
-        Covariates, Data, Event, Interpolation, Occasion, Subject,
+        Covariates, Data, Event, Occasion, Subject,
     };
+    pub use crate::data::{CovariateKind, Level, LevelSet, LevelSpec};
 
     // NCA extension traits (provides .nca(), .nca_all(), etc. on data types)
     pub use crate::nca::NCA;

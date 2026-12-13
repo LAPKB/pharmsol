@@ -265,7 +265,8 @@ pub(crate) fn predict_from_nca(
 ///     .observation(4.0, 6.0, 0)
 ///     .observation(12.0, 3.0, 0)
 ///     .observation(24.0, 0.9, 0)
-///     .build();
+///     .build()
+///     .unwrap();
 ///
 /// // Full chain (NCA computed internally)
 /// let ss = subject.superposition(12.0, &NCAOptions::default(), None)?;
@@ -400,7 +401,8 @@ mod tests {
             .observation(8.0, 4.493, 0) // 10 * exp(-0.8)
             .observation(12.0, 3.012, 0) // 10 * exp(-1.2)
             .observation(24.0, 0.907, 0) // 10 * exp(-2.4)
-            .build();
+            .build()
+            .unwrap();
 
         let occ = &subject.occasions()[0];
         let profile =
@@ -431,7 +433,8 @@ mod tests {
             .bolus(0.0, 100.0, 0)
             .observation(0.0, 10.0, 0)
             .observation(1.0, 5.0, 0)
-            .build();
+            .build()
+            .unwrap();
 
         let occ = &subject.occasions()[0];
         let profile =
@@ -459,7 +462,8 @@ mod tests {
             .observation(8.0, 4.493, 0)
             .observation(12.0, 3.012, 0)
             .observation(24.0, 0.907, 0)
-            .build();
+            .build()
+            .unwrap();
 
         let occ = &subject.occasions()[0];
         let profile =

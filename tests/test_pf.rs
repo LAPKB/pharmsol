@@ -12,7 +12,8 @@ fn test_particle_filter_likelihood() {
         .observation(0.6, 9.8468, "cp")
         .observation(0.8, 9.4177, "cp")
         .observation(1.0, 7.5170, "cp")
-        .build();
+        .build()
+        .unwrap();
 
     let sde = equation::SDE::new(
         |x, p, _t, dx, _rateiv, _cov| {

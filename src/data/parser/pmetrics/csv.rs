@@ -3,7 +3,7 @@
 use super::{
     core_headers, normalize_covariate_name, validate_covariate_header, CoreColumn, DataError,
 };
-use crate::data::{Censor, Data, Event, Occasion, Subject};
+use crate::data::{Censor, CovariateObservations, Data, Event, Occasion, Subject, ValueKind};
 use crate::PharmsolError;
 use csv::{Terminator, WriterBuilder};
 use std::collections::BTreeMap;
@@ -95,6 +95,13 @@ fn collect_covariate_schema(data: &Data) -> Result<Vec<PmetricsCovariateColumn>,
                 if let Some(existing) = keys_by_name.insert(name.clone(), key.clone()) {
                     return Err(unrepresentable(format!(
                         "covariates `{existing}` and `{key}` for subject `{}` occasion {} both map to `{name}`",
+                        subject.id(),
+                        occasion.index()
+                    )));
+                }
+                if covariate.kind() == ValueKind::Categorical {
+                    return Err(unrepresentable(format!(
+                        "categorical covariate `{key}` for subject `{}` occasion {} cannot be written to Pmetrics CSV yet",
                         subject.id(),
                         occasion.index()
                     )));
@@ -297,7 +304,13 @@ fn encode_occasion(
         }) else {
             continue;
         };
-        for (time, value) in covariate.observations() {
+        let CovariateObservations::Numeric(observations) = covariate.observations() else {
+            return Err(unrepresentable(format!(
+                "categorical covariate `{}` cannot be written to Pmetrics CSV yet",
+                csv_covariate.name
+            )));
+        };
+        for &(time, value) in observations {
             ensure_finite(time, &format!("{} time", csv_covariate.name), subject.id())?;
             ensure_finite(value, &csv_covariate.name, subject.id())?;
             let mut matched_row = false;

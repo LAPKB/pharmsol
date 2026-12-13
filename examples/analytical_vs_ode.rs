@@ -27,6 +27,7 @@ fn subject_iv(input: impl ToString, output: impl ToString) -> Subject {
         .observation(12.0, 0.0, output.to_string())
         .observation(24.0, 0.0, output)
         .build()
+        .unwrap()
 }
 
 fn subject_oral(input: impl ToString, output: impl ToString) -> Subject {
@@ -40,6 +41,7 @@ fn subject_oral(input: impl ToString, output: impl ToString) -> Subject {
         .observation(12.0, 0.0, output.to_string())
         .observation(24.0, 0.0, output)
         .build()
+        .unwrap()
 }
 
 // ── Helpers ────────────────────────────────────────────────────────

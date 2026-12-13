@@ -26,7 +26,7 @@ fn main() -> Result<(), pharmsol::PharmsolError> {
         .missing_observation(1.0, "cp")
         .missing_observation(2.0, "cp")
         .missing_observation(4.0, "cp")
-        .build();
+        .build()?;
 
     let parameters = Parameters::with_model(&ode, [("ke", 1.022), ("v", 194.0)])
         .expect("valid named parameters");

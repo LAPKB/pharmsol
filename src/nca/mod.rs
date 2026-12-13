@@ -19,7 +19,8 @@
 //!     .observation(1.0, 10.0, 0)
 //!     .observation(2.0, 8.0, 0)
 //!     .observation(4.0, 4.0, 0)
-//!     .build();
+//!     .build()
+//!     .unwrap();
 //!
 //! // Perform NCA with default options
 //! let result = subject.nca(&NCAOptions::default()).expect("NCA failed");

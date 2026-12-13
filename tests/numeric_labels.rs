@@ -235,6 +235,7 @@ fn numeric_subject() -> Subject {
         .missing_observation(2.0, "10")
         .missing_observation(4.0, "10")
         .build()
+        .unwrap()
 }
 
 fn named_subject() -> Subject {
@@ -246,6 +247,7 @@ fn named_subject() -> Subject {
         .missing_observation(2.0, "amount")
         .missing_observation(4.0, "amount")
         .build()
+        .unwrap()
 }
 
 #[test]

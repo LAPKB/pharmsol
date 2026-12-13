@@ -43,6 +43,7 @@ pub fn new(name: impl Into<String>) -> ModelMetadata {
 
 /// Validation errors for handwritten model metadata.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[non_exhaustive]
 pub enum ModelMetadataError {
     #[error("model kind is required for metadata validation")]
     MissingModelKind,
@@ -75,6 +76,7 @@ pub enum ModelMetadataError {
 
 /// Name domain used in duplicate-name validation messages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum NameDomain {
     Parameter,
     Covariate,
@@ -112,7 +114,7 @@ pub struct ValidatedModelMetadata {
     name: String,
     kind: ModelKind,
     parameters: Vec<Parameter>,
-    covariates: Vec<Covariate>,
+    covariates: Vec<CovariateSpec>,
     states: Vec<State>,
     routes: Vec<ValidatedRoute>,
     route_input_count: usize,
@@ -141,7 +143,7 @@ impl ValidatedModelMetadata {
         self.parameters.iter().map(Parameter::name).collect()
     }
 
-    pub fn covariates(&self) -> &[Covariate] {
+    pub fn covariates(&self) -> &[CovariateSpec] {
         &self.covariates
     }
 
@@ -263,7 +265,7 @@ impl ValidatedModelMetadata {
             .map(|index| &self.parameters[index])
     }
 
-    pub fn covariate(&self, name: &str) -> Option<&Covariate> {
+    pub fn covariate(&self, name: &str) -> Option<&CovariateSpec> {
         self.covariate_index(name)
             .map(|index| &self.covariates[index])
     }
@@ -366,7 +368,7 @@ pub struct ModelMetadata {
     name: String,
     kind: Option<ModelKind>,
     parameters: Vec<Parameter>,
-    covariates: Vec<Covariate>,
+    covariates: Vec<CovariateSpec>,
     states: Vec<State>,
     routes: Vec<Route>,
     outputs: Vec<Output>,
@@ -409,7 +411,7 @@ impl ModelMetadata {
     /// Replace the ordered covariate list.
     pub fn covariates<I>(mut self, covariates: I) -> Self
     where
-        I: IntoIterator<Item = Covariate>,
+        I: IntoIterator<Item = CovariateSpec>,
     {
         self.covariates = covariates.into_iter().collect();
         self
@@ -478,7 +480,7 @@ impl ModelMetadata {
     }
 
     /// Get the ordered covariate metadata.
-    pub fn covariates_decl(&self) -> &[Covariate] {
+    pub fn covariates_decl(&self) -> &[CovariateSpec] {
         &self.covariates
     }
 
@@ -543,7 +545,7 @@ impl ModelMetadata {
     ) -> Result<ValidatedModelMetadata, ModelMetadataError> {
         let kind = resolve_kind(self.kind, requested_kind)?;
         validate_unique_names(&self.parameters, NameDomain::Parameter, Parameter::name)?;
-        validate_unique_names(&self.covariates, NameDomain::Covariate, Covariate::name)?;
+        validate_unique_names(&self.covariates, NameDomain::Covariate, CovariateSpec::name)?;
         validate_unique_names(&self.states, NameDomain::State, State::name)?;
         validate_unique_route_names(&self.routes)?;
         validate_unique_names(&self.outputs, NameDomain::Output, Output::name)?;
@@ -594,14 +596,18 @@ where
     }
 }
 
+/// Deprecated name for [`CovariateSpec`].
+#[deprecated(since = "0.32.0", note = "renamed to `CovariateSpec`")]
+pub type Covariate = CovariateSpec;
+
 /// One named covariate plus interpolation semantics.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Covariate {
+pub struct CovariateSpec {
     name: String,
     interpolation: Option<CovariateInterpolation>,
 }
 
-impl Covariate {
+impl CovariateSpec {
     /// Create a named covariate without an explicit interpolation policy.
     pub fn new(name: impl Into<String>) -> Self {
         Self {
@@ -1045,7 +1051,7 @@ mod tests {
         let metadata = new("one_cmt_sde")
             .kind(ModelKind::Sde)
             .parameters(["ke", "sigma", "v"])
-            .covariates([Covariate::continuous("wt"), Covariate::locf("age")])
+            .covariates([CovariateSpec::continuous("wt"), CovariateSpec::locf("age")])
             .states(["central"])
             .outputs(["cp"])
             .route(
@@ -1078,7 +1084,7 @@ mod tests {
         let metadata = new("bimodal_ke")
             .kind(ModelKind::Ode)
             .parameters(["ke", "v"])
-            .covariates([Covariate::continuous("wt")])
+            .covariates([CovariateSpec::continuous("wt")])
             .states(["central"])
             .outputs(["cp"])
             .route(Route::infusion("iv").to_state("central"))

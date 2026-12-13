@@ -30,7 +30,7 @@ fn main() -> Result<(), pharmsol::PharmsolError> {
         .missing_observation(2.0, "cp")
         .missing_observation(4.0, "cp")
         .covariate("wt", 0.0, 75.0)
-        .build();
+        .build()?;
 
     let parameters =
         Parameters::with_model(&analytical, [("ka", 1.2), ("ke0", 0.08), ("v", 194.0)])?;

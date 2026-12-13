@@ -73,11 +73,12 @@
 //!     .observation(1.0, 12.3, "cp")
 //!     .missing_observation(2.0, "cp")
 //!     .covariate("weight", 0.0, 70.0)
-//!     .build();
+//!     .build()?;
 //!
 //! let data = Data::new(vec![subject]);
 //!
 //! assert_eq!(data.subjects().len(), 1);
+//! # Ok::<(), PharmsolError>(())
 //! ```
 
 pub mod auc;
@@ -96,3 +97,9 @@ pub use event::*;
 pub use observation_error::ObservationError;
 pub use residual_error::*;
 pub use structs::{Data, Occasion, Subject};
+
+// Shared categorical-covariate vocabulary, defined in pharmsol-dsl.
+pub use pharmsol_dsl::{
+    canonical_label, is_numeric_label, CovariateInterpolation, CovariateKind, Level, LevelError,
+    LevelSet, LevelSetError, LevelSpec,
+};

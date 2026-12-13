@@ -1,3 +1,59 @@
+/// The candidate closest to `needle`, ignoring ASCII case, for "did you mean"
+/// hints.
+///
+/// Each candidate is a spelling with a key. Candidates with equal keys name
+/// the same target, such as a level's name and its aliases, so equal scores
+/// between them are not a tie. Only pairs that `accept(needle, candidate,
+/// distance, prefix)` allows are considered; both strings are lowercased.
+/// Returns `None` when nothing is accepted or when two different keys are
+/// equally close.
+pub(crate) fn best_match<'a, K: PartialEq>(
+    needle: &str,
+    candidates: impl IntoIterator<Item = (&'a str, K)>,
+    accept: impl Fn(&str, &str, usize, usize) -> bool,
+) -> Option<K> {
+    let needle = needle.to_ascii_lowercase();
+    let mut best: Option<((usize, usize, usize), K)> = None;
+    let mut tied = false;
+
+    for (spelling, key) in candidates {
+        let lookup = spelling.to_ascii_lowercase();
+        let distance = if is_single_adjacent_transposition(&needle, &lookup) {
+            1
+        } else {
+            edit_distance(&needle, &lookup)
+        };
+        let prefix = common_prefix_len(&needle, &lookup);
+        if !accept(&needle, &lookup, distance, prefix) {
+            continue;
+        }
+
+        let score = (
+            distance,
+            usize::MAX - prefix,
+            needle.len().abs_diff(lookup.len()),
+        );
+        match &best {
+            Some((best_score, _)) if score > *best_score => {}
+            Some((best_score, best_key)) if score == *best_score => {
+                if *best_key != key {
+                    tied = true;
+                }
+            }
+            _ => {
+                best = Some((score, key));
+                tied = false;
+            }
+        }
+    }
+
+    if tied {
+        None
+    } else {
+        best.map(|(_, key)| key)
+    }
+}
+
 pub(crate) fn is_high_confidence_match(
     needle: &str,
     candidate: &str,

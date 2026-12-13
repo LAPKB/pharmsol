@@ -132,7 +132,7 @@ fn with_covariate_ode_metadata(ode: equation::ODE, model_name: &str) -> equation
         .with_metadata(
             equation::metadata::new(model_name)
                 .parameters(["ke", "v"])
-                .covariates([equation::Covariate::continuous("wt")])
+                .covariates([equation::CovariateSpec::continuous("wt")])
                 .states(["central"])
                 .outputs(["cp"])
                 .route(
@@ -212,7 +212,8 @@ fn single_iv_bolus_matches_analytical() {
         .observation(8.0, 0.0, "cp")
         .observation(12.0, 0.0, "cp")
         .observation(24.0, 0.0, "cp")
-        .build();
+        .build()
+        .unwrap();
 
     let analytical = with_one_compartment_analytical_metadata(
         equation::Analytical::new(
@@ -278,7 +279,8 @@ fn multiple_iv_boluses_match_analytical() {
         .observation(10.0, 0.0, "cp")
         .observation(12.0, 0.0, "cp")
         .observation(24.0, 0.0, "cp")
-        .build();
+        .build()
+        .unwrap();
 
     let analytical = with_one_compartment_analytical_metadata(
         equation::Analytical::new(
@@ -338,7 +340,8 @@ fn oral_bolus_with_absorption_matches_analytical() {
         .observation(8.0, 0.0, "cp")
         .observation(12.0, 0.0, "cp")
         .observation(24.0, 0.0, "cp")
-        .build();
+        .build()
+        .unwrap();
 
     let analytical = with_absorption_analytical_metadata(
         equation::Analytical::new(
@@ -406,7 +409,8 @@ fn multiple_oral_doses_match_analytical() {
         .observation(17.0, 0.0, "cp")
         .observation(20.0, 0.0, "cp")
         .observation(24.0, 0.0, "cp")
-        .build();
+        .build()
+        .unwrap();
 
     let analytical = with_absorption_analytical_metadata(
         equation::Analytical::new(
@@ -471,7 +475,8 @@ fn single_infusion_matches_analytical() {
         .observation(4.0, 0.0, "cp")
         .observation(8.0, 0.0, "cp")
         .observation(12.0, 0.0, "cp")
-        .build();
+        .build()
+        .unwrap();
 
     let analytical = with_one_compartment_analytical_metadata(
         equation::Analytical::new(
@@ -533,7 +538,8 @@ fn overlapping_infusions_match_analytical() {
         .observation(6.0, 0.0, "cp")
         .observation(8.0, 0.0, "cp")
         .observation(12.0, 0.0, "cp")
-        .build();
+        .build()
+        .unwrap();
 
     let analytical = with_one_compartment_analytical_metadata(
         equation::Analytical::new(
@@ -598,7 +604,8 @@ fn bolus_plus_infusion_matches_analytical() {
         .observation(10.0, 0.0, "cp")
         .observation(12.0, 0.0, "cp")
         .observation(24.0, 0.0, "cp")
-        .build();
+        .build()
+        .unwrap();
 
     let analytical = with_one_compartment_analytical_metadata(
         equation::Analytical::new(
@@ -664,7 +671,8 @@ fn complex_dosing_scenario_matches_analytical() {
         .observation(14.0, 0.0, "cp")
         .observation(18.0, 0.0, "cp")
         .observation(24.0, 0.0, "cp")
-        .build();
+        .build()
+        .unwrap();
 
     let analytical = with_absorption_analytical_metadata(
         equation::Analytical::new(
@@ -731,7 +739,8 @@ fn mixed_bolus_infusion_iv_matches_analytical() {
         .observation(10.0, 0.0, "cp")
         .observation(12.0, 0.0, "cp")
         .observation(24.0, 0.0, "cp")
-        .build();
+        .build()
+        .unwrap();
 
     let analytical = with_one_compartment_analytical_metadata(
         equation::Analytical::new(
@@ -794,7 +803,8 @@ fn bolus_at_observation_time_matches_analytical() {
         .observation(2.0, 0.0, "cp") // Observation at dose time
         .observation(3.0, 0.0, "cp")
         .observation(4.0, 0.0, "cp")
-        .build();
+        .build()
+        .unwrap();
 
     let analytical = with_one_compartment_analytical_metadata(
         equation::Analytical::new(
@@ -852,7 +862,8 @@ fn very_fast_elimination_matches_analytical() {
         .observation(0.5, 0.0, "cp")
         .observation(1.0, 0.0, "cp")
         .observation(2.0, 0.0, "cp")
-        .build();
+        .build()
+        .unwrap();
 
     let analytical = with_one_compartment_analytical_metadata(
         equation::Analytical::new(
@@ -911,7 +922,8 @@ fn very_slow_elimination_matches_analytical() {
         .observation(72.0, 0.0, "cp")
         .observation(96.0, 0.0, "cp")
         .observation(168.0, 0.0, "cp") // 1 week
-        .build();
+        .build()
+        .unwrap();
 
     let analytical = with_one_compartment_analytical_metadata(
         equation::Analytical::new(
@@ -971,7 +983,8 @@ fn rapid_absorption_matches_analytical() {
         .observation(1.0, 0.0, "cp")
         .observation(2.0, 0.0, "cp")
         .observation(4.0, 0.0, "cp")
-        .build();
+        .build()
+        .unwrap();
 
     let analytical = with_absorption_analytical_metadata(
         equation::Analytical::new(
@@ -1038,7 +1051,8 @@ fn time_varying_covariates_work_correctly() {
         .covariate("wt", 6.0, 72.0) // Weight changes again
         .observation(6.0, 0.0, "cp")
         .observation(8.0, 0.0, "cp")
-        .build();
+        .build()
+        .unwrap();
 
     // ODE with weight-based clearance
     let ode = with_covariate_ode_metadata(
@@ -1108,7 +1122,8 @@ fn likelihood_calculation_matches_analytical() {
         .observation(2.0, 1.6, "cp")
         .observation(4.0, 1.3, "cp")
         .observation(8.0, 0.8, "cp")
-        .build();
+        .build()
+        .unwrap();
 
     let analytical = with_one_compartment_analytical_metadata(
         equation::Analytical::new(

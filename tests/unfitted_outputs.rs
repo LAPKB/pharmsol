@@ -66,8 +66,9 @@ fn subject(auc: Option<[f64; 2]>) -> Subject {
         Some([first, second]) => builder
             .observation(1.5, first, "auc")
             .observation(3.0, second, "auc")
-            .build(),
-        None => builder.build(),
+            .build()
+            .unwrap(),
+        None => builder.build().unwrap(),
     }
 }
 
@@ -223,7 +224,8 @@ fn observed_output_without_an_entry_fails() -> Result<(), PharmsolError> {
         .bolus(0.0, 100.0, "iv")
         .observation(1.0, 4.0, "cp")
         .missing_observation(1.5, "auc")
-        .build();
+        .build()
+        .unwrap();
     assert!(ode
         .log_likelihood(&missing_auc, &parameters, &error_models)?
         .is_finite());

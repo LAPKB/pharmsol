@@ -57,7 +57,7 @@ out(cp) = central / v
         .missing_observation(4.0, "cp")
         .missing_observation(6.0, "cp")
         .missing_observation(8.0, "cp")
-        .build();
+        .build()?;
 
     // 4. Estimate predictions for one support point.
     let predictions = model

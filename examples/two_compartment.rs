@@ -75,7 +75,7 @@ fn main() -> Result<(), pharmsol::PharmsolError> {
         .observation(8.0, 1.1, "cp")
         .observation(12.0, 0.7, "cp")
         .missing_observation(24.0, "cp")
-        .build();
+        .build()?;
 
     // Define parameter values
     let cl = 5.0; // Clearance (L/hr)

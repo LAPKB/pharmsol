@@ -46,7 +46,7 @@ fn main() -> Result<(), pharmsol::PharmsolError> {
         .observation(6., 0.009, "cp")
         .observation(8., 0.001, "cp")
         .missing_observation(12.0, "cp")
-        .build();
+        .build()?;
 
     // Define the assay error models once by label and reuse them across both
     // equations.

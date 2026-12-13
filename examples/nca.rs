@@ -45,7 +45,8 @@ fn basic_oral_example() {
         .observation(8.0, 2.0, 0)
         .observation(12.0, 1.0, 0)
         .observation(24.0, 0.25, 0)
-        .build();
+        .build()
+        .unwrap();
 
     let options = NCAOptions::default();
 
@@ -91,7 +92,8 @@ fn iv_bolus_example() {
         .observation(4.0, 10.0, 0)
         .observation(8.0, 3.0, 0)
         .observation(12.0, 0.9, 0)
-        .build();
+        .build()
+        .unwrap();
 
     let options = NCAOptions::default();
     let result = subject.nca(&options).expect("NCA analysis failed");
@@ -126,7 +128,8 @@ fn iv_infusion_example() {
         .observation(4.0, 4.0, 0)
         .observation(8.0, 1.5, 0)
         .observation(12.0, 0.5, 0)
-        .build();
+        .build()
+        .unwrap();
 
     let options = NCAOptions::default();
     let result = subject.nca(&options).expect("NCA analysis failed");
@@ -161,7 +164,8 @@ fn steady_state_example() {
         .observation(6.0, 6.0, 0)
         .observation(8.0, 5.5, 0)
         .observation(12.0, 5.0, 0)
-        .build();
+        .build()
+        .unwrap();
 
     let options = NCAOptions::default().with_tau(12.0); // 12-hour dosing interval
     let result = subject.nca(&options).expect("NCA analysis failed");
@@ -199,7 +203,8 @@ fn blq_handling_example() {
         // The last observation is BLQ - mark it with Censor::BLOQ
         // The value (0.02) represents the LOQ threshold
         .censored_observation(24.0, 0.02, 0, Censor::BLOQ)
-        .build();
+        .build()
+        .unwrap();
 
     // With BLQ exclusion - BLOQ-marked samples are excluded
     let options_exclude = NCAOptions::default().with_blq_rule(BLQRule::Exclude);
@@ -247,7 +252,8 @@ fn population_summary_example() {
             .observation(4.0, 3.5, 0)
             .observation(8.0, 1.5, 0)
             .observation(24.0, 0.2, 0)
-            .build(),
+            .build()
+            .unwrap(),
         Subject::builder("subj_02")
             .bolus(0.0, 100.0, 0)
             .observation(0.5, 5.5, 0)
@@ -256,7 +262,8 @@ fn population_summary_example() {
             .observation(4.0, 5.0, 0)
             .observation(8.0, 2.0, 0)
             .observation(24.0, 0.3, 0)
-            .build(),
+            .build()
+            .unwrap(),
         Subject::builder("subj_03")
             .bolus(0.0, 100.0, 0)
             .observation(0.5, 3.0, 0)
@@ -265,7 +272,8 @@ fn population_summary_example() {
             .observation(4.0, 3.0, 0)
             .observation(8.0, 1.0, 0)
             .observation(24.0, 0.1, 0)
-            .build(),
+            .build()
+            .unwrap(),
     ];
 
     let options = NCAOptions::default();

@@ -16,6 +16,7 @@ fn subject_for_route(input: impl ToString, outeq: impl ToString) -> Subject {
         .missing_observation(1.0, outeq.to_string())
         .missing_observation(2.0, outeq)
         .build()
+        .unwrap()
 }
 
 fn subject_for_shared_input() -> Subject {
@@ -29,6 +30,7 @@ fn subject_for_shared_input() -> Subject {
         .missing_observation(7.0, "cp")
         .missing_observation(8.0, "cp")
         .build()
+        .unwrap()
 }
 
 fn subject_for_shared_label() -> Subject {
@@ -41,6 +43,7 @@ fn subject_for_shared_label() -> Subject {
         .missing_observation(3.0, "cp")
         .missing_observation(4.0, "cp")
         .build()
+        .unwrap()
 }
 
 fn subject_for_covariates(input: impl ToString, outeq: impl ToString) -> Subject {
@@ -51,6 +54,7 @@ fn subject_for_covariates(input: impl ToString, outeq: impl ToString) -> Subject
         .missing_observation(2.0, outeq)
         .covariate("wt", 0.0, 70.0)
         .build()
+        .unwrap()
 }
 
 fn subject_for_numeric_bolus_route(input: impl ToString, outeq: impl ToString) -> Subject {
@@ -60,6 +64,7 @@ fn subject_for_numeric_bolus_route(input: impl ToString, outeq: impl ToString) -
         .missing_observation(1.0, outeq.to_string())
         .missing_observation(2.0, outeq)
         .build()
+        .unwrap()
 }
 
 fn injected_macro_ode() -> equation::ODE {
@@ -431,7 +436,7 @@ fn covariate_handwritten_ode() -> equation::ODE {
     .with_metadata(
         equation::metadata::new("covariate_one_cpt")
             .parameters(["ka", "ke", "v"])
-            .covariates([equation::Covariate::continuous("wt")])
+            .covariates([equation::CovariateSpec::continuous("wt")])
             .states(["gut", "central"])
             .outputs(["cp"])
             .route(
@@ -616,7 +621,8 @@ fn macro_mixed_output_labels_lower_to_dense_slots() {
         .missing_observation(0.5, "cp")
         .missing_observation(1.0, "0")
         .missing_observation(2.0, "1")
-        .build();
+        .build()
+        .unwrap();
     let support_point = pharmsol::Parameters::with_model(&macro_ode, [("ke", 0.2), ("v", 10.0)])
         .expect("valid named parameters");
     let macro_metadata = macro_ode

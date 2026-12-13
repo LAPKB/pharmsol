@@ -95,7 +95,7 @@ fn main() -> Result<(), pharmsol::PharmsolError> {
         .missing_observation(14.0, "cp")
         .missing_observation(16.0, "cp")
         .missing_observation(24.0, "cp")
-        .build();
+        .build()?;
 
     let params = Parameters::with_model(
         &macro_ode,

@@ -659,7 +659,12 @@ pub fn build_data(rows: impl IntoIterator<Item = DataRow>) -> Result<Data, DataE
             events.iter_mut().for_each(|e| e.set_occasion(block_index));
 
             // Build covariates
-            let covariates = Covariates::from_row_observations(&observed_covariates);
+            let covariates =
+                Covariates::from_row_observations(&observed_covariates).map_err(|error| {
+                    DataError::InvalidDataRow(format!(
+                        "invalid covariate for subject `{id}` occasion {block_index}: {error}"
+                    ))
+                })?;
 
             // Create occasion
             let mut occasion = Occasion::new(block_index);
@@ -680,6 +685,7 @@ pub fn build_data(rows: impl IntoIterator<Item = DataRow>) -> Result<Data, DataE
 
 /// Errors returned while ingesting or exporting row-shaped data.
 #[derive(Error, Debug, Clone)]
+#[non_exhaustive]
 pub enum DataError {
     /// Error encountered when reading or writing CSV data
     #[error("CSV error: {0}")]

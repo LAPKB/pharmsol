@@ -4,7 +4,8 @@ use super::diagnostic::{Applicability, DiagnosticSuggestion, ParseError, Span, T
 use super::parser::{parse_expr_fragment, parse_place_fragment};
 use super::syntax::*;
 use crate::name_match::{
-    common_prefix_len, edit_distance, is_high_confidence_match, is_single_adjacent_transposition,
+    best_match, common_prefix_len, edit_distance, is_high_confidence_match,
+    is_single_adjacent_transposition,
 };
 use crate::RATE_FUNCTION_NAME;
 
@@ -67,9 +68,6 @@ enum SurfaceRhs {
         span: Span,
     },
 }
-
-type SimilarOutputScore = (usize, usize, usize);
-type SimilarOutputMatch = (SimilarOutputScore, (String, Span));
 
 impl<'a> AuthoringParser<'a> {
     fn new(src: &'a str) -> Self {
@@ -1340,49 +1338,15 @@ impl<'a> AuthoringParser<'a> {
         error
     }
     fn best_similar_output_name(&self, needle: &str) -> Option<(String, Span)> {
-        let original_needle = needle;
-        let needle = needle.to_ascii_lowercase();
-        let mut best: Option<SimilarOutputMatch> = None;
-        let mut tied = false;
-
-        for (candidate, span) in &self.explicit_outputs {
-            if candidate == original_needle {
-                continue;
-            }
-            let lookup = candidate.to_ascii_lowercase();
-            let distance = if is_single_adjacent_transposition(&needle, &lookup) {
-                1
-            } else {
-                edit_distance(&needle, &lookup)
-            };
-            let prefix = common_prefix_len(&needle, &lookup);
-            if !is_high_confidence_match(&needle, &lookup, distance, prefix) {
-                continue;
-            }
-            let score = (
-                distance,
-                usize::MAX - prefix,
-                needle.len().abs_diff(lookup.len()),
-            );
-            match &best {
-                None => {
-                    best = Some((score, (candidate.clone(), *span)));
-                    tied = false;
-                }
-                Some((best_score, _)) if score < *best_score => {
-                    best = Some((score, (candidate.clone(), *span)));
-                    tied = false;
-                }
-                Some((best_score, _)) if score == *best_score => tied = true,
-                _ => {}
-            }
-        }
-
-        if tied {
-            None
-        } else {
-            best.map(|(_, candidate)| candidate)
-        }
+        best_match(
+            needle,
+            self.explicit_outputs
+                .iter()
+                .filter(|(candidate, _)| candidate.as_str() != needle)
+                .map(|(candidate, span)| (candidate.as_str(), (candidate, span))),
+            is_high_confidence_match,
+        )
+        .map(|(candidate, span)| (candidate.clone(), *span))
     }
 
     fn note_span(&mut self, span: Span) {

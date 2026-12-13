@@ -20,7 +20,7 @@ fn build_subject_with_dose(times: &[f64], concs: &[f64], dose: f64) -> Subject {
     for (&t, &c) in times.iter().zip(concs.iter()) {
         builder = builder.observation(t, c, 0);
     }
-    builder.build()
+    builder.build().unwrap()
 }
 
 #[test]

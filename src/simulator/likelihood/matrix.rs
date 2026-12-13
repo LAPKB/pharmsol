@@ -194,7 +194,8 @@ mod tests {
         let data = Data::from(
             crate::Subject::builder("likelihood-named-order")
                 .observation(0.0, 9.5, "cp")
-                .build(),
+                .build()
+                .unwrap(),
         );
         let error_models = likelihood_error_models();
         let manual_support_points = array![[10.0, 0.5], [20.0, 0.7]];
