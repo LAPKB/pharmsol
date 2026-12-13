@@ -24,7 +24,14 @@ fn subject(with_sex: bool) -> Subject {
             .covariate("sex", 5.0, "female")
             .covariate("sex", 7.5, "male");
     }
-    builder.build().unwrap()
+    let mut subject = builder.build().unwrap();
+    // Weight is carry-forward: analytical models hold covariates constant per
+    // segment, so extra split points would refine a linear weight and change
+    // results even though `sex` is never read.
+    for occasion in subject.occasions_mut() {
+        assert!(occasion.covariates_mut().set_covariate_fixed("wt", true));
+    }
+    subject
 }
 
 fn ode_model() -> equation::ODE {
