@@ -1,5 +1,7 @@
 # pharmsol
 
+The optional [regional simulator](REGIONS.md) encloses deterministic trajectories over parameter ranges with fixed assay errors.
+
 [![Build](https://github.com/LAPKB/pharmsol/actions/workflows/build.yml/badge.svg)](https://github.com/LAPKB/pharmsol/actions/workflows/build.yml)
 [![Documentation](https://github.com/LAPKB/pharmsol/actions/workflows/docs.yml/badge.svg)](https://github.com/LAPKB/pharmsol/actions/workflows/docs.yml)
 [![DOI](https://joss.theoj.org/papers/10.21105/joss.10580/status.svg)](https://doi.org/10.21105/joss.10580)

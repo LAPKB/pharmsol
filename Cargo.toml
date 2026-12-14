@@ -29,6 +29,8 @@ documentation = "https://lapkb.github.io/pharmsol/"
 
 [features]
 default = []
+# Validated regional simulation. Only this feature requires system MPFR.
+regions = ["dep:cc", "dep:pkg-config", "dep:sha2", "dep:bincode", "pharmsol-macros/regions"]
 dsl = [
     "dep:cranelift",
     "dep:cranelift-jit",
@@ -50,6 +52,10 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 tracing = "0.1.44"
 ahash = "0.8.12"
+sha2 = { version = "0.10", optional = true }
+# Fixed-width, little-endian Serde encoding for a streaming input digest.
+# No binary input is accepted or deserialized.
+bincode = { version = "=1.3.3", optional = true }
 csv = "1.4.0"
 diffsol = "=0.20.2"
 diffsol-la = "0.3.1"
@@ -62,6 +68,10 @@ statrs = "0.19.0"
 argmin = "0.11.0"
 argmin-math = "0.5.1"
 quick_cache = "0.7.0"
+
+[build-dependencies]
+cc = { version = "1.2", optional = true }
+pkg-config = { version = "0.3", optional = true }
 
 [dev-dependencies]
 criterion = { version = "0.8.2", features = ["html_reports"] }

@@ -281,12 +281,23 @@ pub(crate) fn prepare_occasion<'a, M: Model>(
         steps.push(step);
     }
 
+    finish_schedule(steps, infusions)
+}
+
+// Shared with regional simulation after model-specific label resolution.
+pub(crate) fn finish_schedule<'a>(
+    mut steps: Vec<Step<'a>>,
+    infusions: Vec<InfusionDose>,
+) -> Result<Schedule<'a>, PharmsolError> {
     for step in &steps {
         check_step(step)?;
     }
+    // A signed zero is still a tie. Use the event priority before
+    // applying any dose, regardless of the sign bit on the timestamp.
     steps.sort_by(|a, b| {
         a.time()
-            .total_cmp(&b.time())
+            .partial_cmp(&b.time())
+            .expect("validated finite event times")
             .then(a.same_time_order().cmp(&b.same_time_order()))
     });
     Ok(Schedule { steps, infusions })
@@ -430,4 +441,25 @@ pub(crate) fn check_dimensions(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn signed_zero_never_reverses_the_predose_observation() {
+        let o = Observation::new(0., Some(1.), "cp", None, 0, crate::Censor::None);
+        let b = Step::Bolus {
+            time: -0.,
+            input: 0,
+            amount: 1.,
+        };
+        let m = Step::Observation {
+            observation: &o,
+            outeq: 0,
+        };
+        let plan = finish_schedule(vec![b, m], vec![]).unwrap();
+        assert!(matches!(plan.steps[0], Step::Observation { .. }));
+        assert!(matches!(plan.steps[1], Step::Bolus { .. }));
+    }
 }
