@@ -169,7 +169,15 @@ impl VisitMut for NumericLabelRewriter {
         let Some(labels) = self.target_labels(expr_path) else {
             return;
         };
-        let Expr::Lit(expr_lit) = expr_index.index.as_ref() else {
+        // A forwarded expression fragment can have one or more
+        // invisible groups. SymbolicIndex already sees through those
+        // groups. Inspect only this index to preserve precedence in
+        // the surrounding expression.
+        let mut index = expr_index.index.as_ref();
+        while let Expr::Group(group) = index {
+            index = &group.expr;
+        }
+        let Expr::Lit(expr_lit) = index else {
             return;
         };
         let Lit::Int(lit) = &expr_lit.lit else {

@@ -82,7 +82,7 @@
 mod artifact;
 mod jit;
 mod model;
-mod model_info;
+use crate::model_info;
 mod runtime;
 
 pub use artifact::{

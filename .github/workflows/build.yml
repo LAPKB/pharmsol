@@ -67,6 +67,24 @@ jobs:
       - name: Run tests (default features)
         run: cargo test
 
+      - name: Check DSL without native regional libraries
+        run: cargo check --features dsl
+
+      - name: Verify the three release archives with default features
+        if: runner.os == 'Linux'
+        run: cargo package --workspace
+
+      - name: Set up native regional libraries
+        uses: ./.github/actions/setup-mpfr
+
+      - name: Check MPFR exponent limits in an isolated process
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          cc -std=c11 $(pkg-config --cflags mpfr gmp) src/regions/round.c tests/regions_mpfr.c \
+            $(pkg-config --libs mpfr gmp) -lm -o "$RUNNER_TEMP/regions_mpfr"
+          "$RUNNER_TEMP/regions_mpfr"
+
       - name: Run tests (all features)
         run: cargo test --all-features
 

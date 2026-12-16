@@ -110,10 +110,15 @@ pub mod data;
 #[cfg(feature = "dsl")]
 pub mod dsl;
 pub mod error;
+#[cfg(any(feature = "regions", feature = "dsl"))]
+#[path = "dsl/model_info.rs"]
+mod model_info;
 pub mod nca;
 pub mod optimize;
 mod parameter_order;
 mod parameters;
+#[cfg(feature = "regions")]
+pub mod regions;
 pub mod simulator;
 #[cfg(all(test, feature = "dsl"))]
 mod test_fixtures;
@@ -184,6 +189,47 @@ pub use std::collections::HashMap;
 macro_rules! ode {
     ($($body:tt)*) => {
         $crate::__ode_impl! { @pharmsol_crate($crate) $($body)* }
+    };
+}
+
+#[cfg(feature = "regions")]
+#[doc(hidden)]
+pub use pharmsol_macros::ode_with_source as __ode_with_source_impl;
+
+/// Define one native ODE and its corresponding pharmsol DSL source.
+///
+/// Accepts the straight-line arithmetic subset of [`ode!`]. Returns
+/// `(ODE, &'static str)`. Pass the second component to
+/// [`regions::RegionalModel::new`] or retrieve the same source from the
+/// native equation via [`Equation::regional_source`]. Cloning or changing
+/// solver and cache settings preserves the source. Changing the model's
+/// dimensions or replacing its metadata clears it.
+///
+/// The macro sees the equations at compile time. It cannot recover arbitrary
+/// Rust functions or branches. No second declaration, JIT or derivative code
+/// is required.
+///
+/// ```
+/// use pharmsol::{ode_with_source, Equation};
+/// let (native, source) = ode_with_source! {
+///     name: "nonlinear",
+///     params: [v, vmax, km],
+///     states: [central],
+///     outputs: [cp],
+///     diffeq: |x, _t, dx| {
+///         let c = x[central] / v;
+///         dx[central] = infusion[iv] - vmax*c/(km+c);
+///     },
+///     out: |x, _t, y| { y[cp] = x[central] / v; },
+/// };
+/// assert!(source.contains("dx(central)"));
+/// assert_eq!(native.regional_source(), Some(source));
+/// ```
+#[cfg(feature = "regions")]
+#[macro_export]
+macro_rules! ode_with_source {
+    ($($body:tt)*) => {
+        $crate::__ode_with_source_impl! { @pharmsol_crate($crate) $($body)* }
     };
 }
 
@@ -430,9 +476,9 @@ macro_rules! fetch_params {
 macro_rules! fetch_cov {
     ($cov:expr, $t:expr, $($name:ident),*) => {
         $(
-            let $name = match $cov.get_covariate(stringify!($name)) {
+            let $name = match $cov.get_covariate(::core::stringify!($name)) {
                 Some(cov) => cov.interpolate($t).unwrap(),
-                None => panic!("Covariate {} not found", stringify!($name)),
+                None => panic!("Covariate {} not found", ::core::stringify!($name)),
             };
 
         )*
@@ -442,14 +488,14 @@ macro_rules! fetch_cov {
 #[macro_export]
 macro_rules! lag {
     ($($k:expr => $v:expr),* $(,)?) => {{
-        core::convert::From::from([$(($k, $v),)*])
+        ::core::convert::From::from([$(($k, $v),)*])
     }};
 }
 
 #[macro_export]
 macro_rules! fa {
     ($($k:expr => $v:expr),* $(,)?) => {{
-        core::convert::From::from([$(($k, $v),)*])
+        ::core::convert::From::from([$(($k, $v),)*])
     }};
 }
 

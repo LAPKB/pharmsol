@@ -335,6 +335,21 @@ impl Covariate {
         }
     }
 
+    // Right-continuous piece used by the validated integrator up to the
+    // next knot. Reuse the same frozen coefficients as interpolate().
+    #[cfg(feature = "regions")]
+    pub(crate) fn regional_piece(&self, time: f64) -> Option<(f64, f64)> {
+        let first = *self.observations.first()?;
+        if time < first.0 {
+            return Some((first.1, 0.0));
+        }
+        let piece = self.segments.iter().find(|s| s.in_interval(time))?;
+        Some(match piece.method {
+            Interpolation::CarryForward { value } => (value, 0.0),
+            Interpolation::Linear { slope, intercept } => (intercept, slope),
+        })
+    }
+
     /// Interpolate between observations, carrying endpoint values outside their range.
     #[inline]
     pub fn interpolate(&self, time: f64) -> Result<f64, CovariateError> {

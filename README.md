@@ -1,5 +1,7 @@
 # pharmsol
 
+The optional [regional simulator](REGIONS.md) encloses deterministic trajectories over parameter ranges with fixed assay errors.
+
 [![Build](https://github.com/LAPKB/pharmsol/actions/workflows/build.yml/badge.svg)](https://github.com/LAPKB/pharmsol/actions/workflows/build.yml)
 [![Documentation](https://github.com/LAPKB/pharmsol/actions/workflows/docs.yml/badge.svg)](https://github.com/LAPKB/pharmsol/actions/workflows/docs.yml)
 [![DOI](https://joss.theoj.org/papers/10.21105/joss.10580/status.svg)](https://doi.org/10.21105/joss.10580)
@@ -111,6 +113,9 @@ See [examples/dsl_runtime.rs](examples/dsl_runtime.rs) for the in-repo JIT flow 
 [examples/dsl_analytical_covariates.rs](examples/dsl_analytical_covariates.rs) for a
 small analytical covariate example written both as DSL JIT source and as an
 `analytical!` model.
+
+The optional [regions feature](REGIONS.md) bounds log likelihoods for deterministic
+ODE and analytical models with fixed assay errors.
 
 ## Performance
 

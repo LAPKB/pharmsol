@@ -9,6 +9,8 @@ mod crate_path;
 mod expand;
 mod input;
 mod kernel;
+#[cfg(feature = "regions")]
+mod source;
 mod symbols;
 mod validate;
 
@@ -24,6 +26,19 @@ pub fn ode(input: TokenStream) -> TokenStream {
     let input = syn::parse_macro_input!(input as OdeInput);
 
     match expand::ode::expand(input) {
+        Ok(tokens) => tokens.into(),
+        Err(error) => error.to_compile_error().into(),
+    }
+}
+
+/// Single-source companion for the checked arithmetic subset of `ode!`.
+#[cfg(feature = "regions")]
+#[doc(hidden)]
+#[proc_macro]
+pub fn ode_with_source(input: TokenStream) -> TokenStream {
+    let input = source::closed_scope(input.into()).into();
+    let input = syn::parse_macro_input!(input as OdeInput);
+    match source::expand(input) {
         Ok(tokens) => tokens.into(),
         Err(error) => error.to_compile_error().into(),
     }
