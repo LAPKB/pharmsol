@@ -12,6 +12,18 @@ use statrs::function::erf::erfc;
 // ln(2π) = ln(2) + ln(π) ≈ 1.8378770664093453
 pub(crate) const LOG_2PI: f64 = 1.8378770664093453_f64;
 
+// Opposite-sign finite inputs can overflow on subtraction even when the
+// standardized residual is small. Only in that case scale before subtracting.
+#[inline]
+fn standardized(obs: f64, pred: f64, sigma: f64) -> f64 {
+    let diff = obs - pred;
+    if diff.is_infinite() && obs.is_finite() && pred.is_finite() {
+        obs / sigma - pred / sigma
+    } else {
+        diff / sigma
+    }
+}
+
 /// Log of the probability density function of the normal distribution.
 ///
 /// This is numerically stable and avoids underflow for extreme values.
@@ -31,7 +43,18 @@ pub(crate) const LOG_2PI: f64 = 1.8378770664093453_f64;
 #[inline(always)]
 pub fn lognormpdf(obs: f64, pred: f64, sigma: f64) -> f64 {
     let diff = obs - pred;
-    -0.5 * LOG_2PI - sigma.ln() - (diff * diff) / (2.0 * sigma * sigma)
+    let numerator = diff * diff;
+    let denominator = 2.0 * sigma * sigma;
+    // Preserve the usual evaluation order for normal-scale observations.
+    // Avoid losing the entire residual term to underflow or overflow when
+    // either square is outside the normal range.
+    let loss = if denominator.is_normal() && (numerator.is_normal() || diff == 0.0) {
+        numerator / denominator
+    } else {
+        let z = standardized(obs, pred, sigma);
+        (0.5 * z) * z
+    };
+    -0.5 * LOG_2PI - sigma.ln() - loss
 }
 
 /// Log probability to the left of `z` under a standard normal distribution.
@@ -69,7 +92,7 @@ fn log_standard_normal_cdf(z: f64) -> f64 {
 #[inline]
 pub fn lognormcdf(obs: f64, pred: f64, sigma: f64) -> Result<f64, ErrorModelError> {
     Normal::new(pred, sigma).map_err(|_| ErrorModelError::NegativeSigma)?;
-    Ok(log_standard_normal_cdf((obs - pred) / sigma))
+    Ok(log_standard_normal_cdf(standardized(obs, pred, sigma)))
 }
 
 /// Log of the survival function (1 - CDF) of the normal distribution.
@@ -95,6 +118,19 @@ pub fn lognormccdf(obs: f64, pred: f64, sigma: f64) -> Result<f64, ErrorModelErr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finite_standardized_residual_survives_extreme_units() {
+        let reference = lognormpdf(2., 0., 1.);
+        for sd in [1e-250, 1e250, f64::MAX] {
+            let got = lognormpdf(sd, -sd, sd) + sd.ln();
+            assert!((got - reference).abs() < 2e-13);
+            let lower = lognormcdf(-sd, sd, sd).unwrap();
+            let upper = lognormccdf(sd, -sd, sd).unwrap();
+            assert_eq!(lower, lognormcdf(-2., 0., 1.).unwrap());
+            assert_eq!(upper, lower);
+        }
+    }
 
     #[test]
     fn censored_tails_match_reference_across_concentration_scales() {
