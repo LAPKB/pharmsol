@@ -17,6 +17,8 @@ use crate::{Covariates, PharmsolError};
 #[derive(Clone, Debug)]
 pub struct NativeOde {
     diffeq: DiffEq,
+    #[cfg(feature = "regions")]
+    jump: Option<DiffEq>,
     lag: Lag,
     fa: Fa,
     init: Init,
@@ -115,31 +117,28 @@ impl Model for NativeOde {
         amount: f64,
     ) -> Result<(), PharmsolError> {
         ws.bolus.fill(0.0);
-        ws.bolus[input] = amount;
         ws.dx_with_bolus.fill(0.0);
-        ws.dx_without_bolus.fill(0.0);
-
-        (self.diffeq)(
-            x,
-            p,
-            time,
-            &mut ws.dx_without_bolus,
-            &ws.zero_inputs,
-            &ws.zero_inputs,
-            cov,
-        );
-        (self.diffeq)(
-            x,
-            p,
-            time,
-            &mut ws.dx_with_bolus,
-            &ws.bolus,
-            &ws.zero_inputs,
-            cov,
-        );
-
-        ws.dx_with_bolus.axpy(-1.0, &ws.dx_without_bolus, 1.0);
-        x.axpy(1.0, &ws.dx_with_bolus, 1.0);
+        let eval =
+            |field: DiffEq, dx: &mut V, dose: &V| field(x, p, time, dx, dose, &ws.zero_inputs, cov);
+        #[cfg(feature = "regions")]
+        let jump = self.jump;
+        #[cfg(not(feature = "regions"))]
+        let jump = None;
+        let factor = if let Some(jump) = jump {
+            // Like the DSL, evaluate availability before multiplying by
+            // the dose. The active input is identifiable even for a zero dose.
+            ws.bolus[input] = 1.0;
+            eval(jump, &mut ws.dx_with_bolus, &ws.bolus);
+            amount
+        } else {
+            ws.bolus[input] = amount;
+            ws.dx_without_bolus.fill(0.0);
+            eval(self.diffeq, &mut ws.dx_without_bolus, &ws.zero_inputs);
+            eval(self.diffeq, &mut ws.dx_with_bolus, &ws.bolus);
+            ws.dx_with_bolus.axpy(-1.0, &ws.dx_without_bolus, 1.0);
+            1.0
+        };
+        x.axpy(factor, &ws.dx_with_bolus, 1.0);
         Ok(())
     }
 
@@ -175,6 +174,21 @@ impl OdeModel for NativeOde {
 }
 
 impl ODE<NativeOde> {
+    /// Expansion hook for `ode_with_source!` in downstream crates only.
+    /// The macro checks the shared declaration. Calling this directly bypasses
+    /// that check, as arbitrary native functions cannot be verified against DSL.
+    #[cfg(feature = "regions")]
+    #[doc(hidden)]
+    pub fn __ode_with_source(
+        declare: fn() -> (Self, &'static str),
+        jump: Option<DiffEq>,
+    ) -> (Self, &'static str) {
+        let (mut native, source) = declare();
+        native.model_mut().jump = jump;
+        native.regional_source = Some(super::RegionalSource::Generated(source));
+        (native, source)
+    }
+
     /// Build an ODE from handwritten functions.
     ///
     /// Set the dimensions with [`with_nstates`](Self::with_nstates),
@@ -182,6 +196,8 @@ impl ODE<NativeOde> {
     pub fn new(diffeq: DiffEq, lag: Lag, fa: Fa, init: Init, out: Out) -> Self {
         ODE::from_model(NativeOde {
             diffeq,
+            #[cfg(feature = "regions")]
+            jump: None,
             lag,
             fa,
             init,

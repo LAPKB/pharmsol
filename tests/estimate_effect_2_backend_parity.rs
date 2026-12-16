@@ -81,6 +81,16 @@ fn direct_and_jit_estimate_effect_2_values_are_identical() -> Result<(), Box<dyn
             ],
             1.0 / 3.0,
         ),
+        (
+            [
+                ("u", -8.11e-11),
+                ("v", 0.25),
+                ("alpha", -3.0),
+                ("h1", 1.0),
+                ("h2", 2.0),
+            ],
+            1.0 / 3.0,
+        ),
     ];
 
     for (values, expected) in vectors {

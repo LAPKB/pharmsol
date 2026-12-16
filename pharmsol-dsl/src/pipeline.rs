@@ -126,3 +126,17 @@ pub fn compile_model(src: &str) -> Result<ExecutionModel, DslError> {
     let analyzed = analyze_model(&parsed).map_err(|error| error.with_source(src))?;
     compile_analyzed_model(&analyzed).map_err(|error| error.with_source(src).into())
 }
+
+/// Compiles one model while retaining arithmetic in its executable equations.
+///
+/// Unlike [`compile_model`], a literal-only expression such as `0.1 + 0.2`
+/// remains an addition. A backend can then bound the rounding error of the
+/// operation, including in dosing clocks. Signed literals and named constants
+/// remain fixed inputs. Model layout and constant state indices still use
+/// their values established by the analyzer.
+pub fn compile_model_preserving_arithmetic(src: &str) -> Result<ExecutionModel, DslError> {
+    let parsed = parse_model(src)?;
+    let analyzed = analyze_model(&parsed).map_err(|error| error.with_source(src))?;
+    crate::execution::compile_preserving_arithmetic(&analyzed)
+        .map_err(|error| error.with_source(src).into())
+}

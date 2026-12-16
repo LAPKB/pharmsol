@@ -40,6 +40,14 @@ pub fn compile_analyzed_model(model: &AnalyzedModel) -> Result<ExecutionModel, C
     ModelCompiler::new(model)?.compile()
 }
 
+pub(crate) fn compile_preserving_arithmetic(
+    model: &AnalyzedModel,
+) -> Result<ExecutionModel, CompileError> {
+    let mut compiler = ModelCompiler::new(model)?;
+    compiler.preserve_arithmetic = true;
+    compiler.compile()
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExecutionModule {
     pub models: Vec<ExecutionModel>,
@@ -446,8 +454,34 @@ impl fmt::Display for CompileError {
 
 impl std::error::Error for CompileError {}
 
+// A signed input is exact, including a negative integer exponent. Never
+// collapse a sign applied to an expression containing other arithmetic.
+fn signed_input(mut expr: &AnalyzedExpr) -> bool {
+    while let AnalyzedExprKind::Unary {
+        op: AnalyzedUnaryOp::Plus | AnalyzedUnaryOp::Minus,
+        expr: inner,
+    } = &expr.kind
+    {
+        expr = inner;
+    }
+    matches!(
+        expr.kind,
+        AnalyzedExprKind::Literal(_) | AnalyzedExprKind::Symbol(_)
+    )
+}
+
+fn fixed_expr(expr: &AnalyzedExpr, value: &ConstValue) -> ExecutionExpr {
+    ExecutionExpr {
+        kind: ExecutionExprKind::Literal(value.clone()),
+        ty: expr.ty,
+        constant: Some(value.clone()),
+        span: expr.span,
+    }
+}
+
 struct ModelCompiler<'a> {
     model: &'a AnalyzedModel,
+    preserve_arithmetic: bool,
     metadata: ExecutionMetadata,
     symbol_map: BTreeMap<SymbolId, &'a Symbol>,
     parameter_slots: BTreeMap<SymbolId, usize>,
@@ -647,6 +681,7 @@ impl<'a> ModelCompiler<'a> {
 
         Ok(Self {
             model,
+            preserve_arithmetic: false,
             metadata: ExecutionMetadata {
                 constants,
                 parameters,
@@ -1096,12 +1131,9 @@ impl<'a> ModelCompiler<'a> {
         locals: &mut CompileLocals,
     ) -> Result<ExecutionExpr, CompileError> {
         if let Some(constant) = &expr.constant {
-            return Ok(ExecutionExpr {
-                kind: ExecutionExprKind::Literal(constant.clone()),
-                ty: expr.ty,
-                constant: Some(constant.clone()),
-                span: expr.span,
-            });
+            if !self.preserve_arithmetic || signed_input(expr) {
+                return Ok(fixed_expr(expr, constant));
+            }
         }
 
         let kind = match &expr.kind {
@@ -1227,7 +1259,12 @@ impl<'a> ModelCompiler<'a> {
         let index = place
             .index
             .as_ref()
-            .map(|index| self.compile_expr(index, locals))
+            // The state layout and its compile-time indices stay fixed
+            // under either arithmetic policy.
+            .map(|index| match &index.constant {
+                Some(value) => Ok(fixed_expr(index, value)),
+                None => self.compile_expr(index, locals),
+            })
             .transpose()?
             .map(Box::new);
         Ok(ExecutionStateRef {

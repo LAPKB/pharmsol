@@ -20,6 +20,9 @@ const E3_NELDER_MEAD_TOLERANCE: f64 = 1.0e-24;
 const E3_ROOT_COST_TOLERANCE: f64 = 1.0e-24;
 const INVALID_COST: f64 = 1.0e100;
 const NEGLIGIBLE_EXPOSURE: f64 = 1.0e-5;
+// Implicit solvers can probe just below zero at an inactive binding site.
+// This absolute tolerance applies to normalized exposures, never to alpha.
+const EXPOSURE_ROUNDOFF: f64 = 1.0e-10;
 const MAX_RESIDUAL_TERMS: usize = 7;
 const E3_LOG_SEARCH_MARGIN: f64 = 32.0;
 const E3_LOG_SEARCH_STEP: f64 = 0.25;
@@ -494,18 +497,21 @@ fn select_lower_residual(
 ///
 /// # Arguments
 ///
-/// * `u` - Coefficient for the first binding site.
-/// * `v` - Coefficient for the second binding site.
+/// * `u` - Normalized exposure at the first binding site.
+/// * `v` - Normalized exposure at the second binding site.
 /// * `alpha` - Finite interaction coefficient, including negative antagonistic values.
 /// * `h1` - Positive finite exponent `H1`, the reciprocal of the first conventional Hill coefficient.
 /// * `h2` - Positive finite exponent `H2`, the reciprocal of the second conventional Hill coefficient.
 ///
 /// # Returns
 ///
-/// The effect `M / (1 + M)`. Two coefficients below `1e-5` return zero, as in
-/// the historical boundary condition, and exact zero coefficients use their
-/// closed-form single-site solution. Malformed inputs and cases without a
-/// meaningful finite scalar return `NaN`.
+/// The effect `M / (1 + M)`. ODE solvers may try a slightly negative state
+/// at an inactive site. Each normalized exposure in `[-1e-10, 0)` is treated
+/// as zero, independent of the other site. More negative exposures, invalid
+/// inputs and cases without a meaningful finite result return `NaN`.
+///
+/// As before, two exposures below `1e-5` give zero. Otherwise a zero exposure
+/// selects the closed-form single-site solution.
 ///
 /// # Example
 ///
@@ -526,14 +532,16 @@ pub fn estimate_effect_2(u: f64, v: f64, alpha: f64, h1: f64, h2: f64) -> f64 {
         && alpha.is_finite()
         && h1.is_finite()
         && h2.is_finite()
-        && u >= 0.0
-        && v >= 0.0
+        && u >= -EXPOSURE_ROUNDOFF
+        && v >= -EXPOSURE_ROUNDOFF
         && h1 > 0.0
         && h2 > 0.0)
     {
         return f64::NAN;
     }
 
+    let u = u.max(0.0);
+    let v = v.max(0.0);
     if u < NEGLIGIBLE_EXPOSURE && v < NEGLIGIBLE_EXPOSURE {
         return 0.0;
     }
@@ -543,9 +551,6 @@ pub fn estimate_effect_2(u: f64, v: f64, alpha: f64, h1: f64, h2: f64) -> f64 {
         return f64::NAN;
     }
 
-    if u == 0.0 && v == 0.0 {
-        return 0.0;
-    }
     if v == 0.0 {
         return single_site_xm(u, h1).map_or(f64::NAN, effect_from_xm);
     }
@@ -767,6 +772,42 @@ mod tests {
         assert!((estimate_effect_2(1.0, 0.0, 7.0, 1.0, 2.0) - 0.5).abs() < 1.0e-12);
         let expected = 2.0_f64.sqrt() / (1.0 + 2.0_f64.sqrt());
         assert!((estimate_effect_2(0.0, 2.0, -3.0, 1.0, 2.0) - expected).abs() < 1.0e-12);
+    }
+
+    #[test]
+    fn two_site_roundoff_at_zero_preserves_the_single_site_response() {
+        for x in [-1.0e-10, -8.11e-11, -1.06e-16, -f64::MIN_POSITIVE] {
+            assert_eq!(
+                estimate_effect_2(x, 0.25, -3.0, 1.0, 2.0),
+                estimate_effect_2(0.0, 0.25, -3.0, 1.0, 2.0)
+            );
+            assert_eq!(
+                estimate_effect_2(0.25, x, -3.0, 2.0, 1.0),
+                estimate_effect_2(0.25, 0.0, -3.0, 2.0, 1.0)
+            );
+            assert_eq!(estimate_effect_2(x, x, 1.0, 1.0, 1.0), 0.0);
+        }
+    }
+
+    #[test]
+    fn two_site_roundoff_does_not_hide_invalid_inputs() {
+        let below = (-1.0e-10_f64).next_down();
+        for x in [below, -1e-8, f64::NAN, f64::NEG_INFINITY, f64::INFINITY] {
+            assert!(estimate_effect_2(x, 0.0, 1.0, 1.0, 1.0).is_nan());
+            assert!(estimate_effect_2(0.0, x, 1.0, 1.0, 1.0).is_nan());
+        }
+        assert!(estimate_effect_2(-1e-8, 1e8, -3.0, 1.0, 1.0).is_nan());
+        let tiny = -f64::EPSILON;
+        assert!(estimate_effect_2(tiny, 0.0, f64::NAN, 1.0, 1.0).is_nan());
+        assert!(estimate_effect_2(tiny, 0.0, 1.0, 0.0, 1.0).is_nan());
+    }
+
+    #[test]
+    fn two_site_roundoff_leaves_small_positive_exposures_unchanged() {
+        // With unit exponents the interaction term here adds exactly one to M.
+        let u = f64::EPSILON;
+        let effect = estimate_effect_2(u, 1.0, u.recip(), 1.0, 1.0);
+        assert!((effect - 2.0 / 3.0).abs() < 1e-6);
     }
 
     #[test]

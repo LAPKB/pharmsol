@@ -218,6 +218,10 @@ impl fmt::Debug for RuntimeError {
 ///
 /// Use this when your input is DSL source text and you want the shortest path
 /// from source to predictions.
+///
+/// With `regions`, the returned ODE or analytical equation retains the exact
+/// text for `Equation::regional_source` when the module contains one model.
+/// The regional compiler checks which operations it can enclose.
 pub fn compile_module_source_to_runtime(
     source: &str,
     model_name: Option<&str>,
@@ -246,12 +250,26 @@ pub fn compile_module_source_to_runtime(
 
     let execution = compile_analyzed_model(model)
         .map_err(|error| RuntimeError::Lowering(error.with_source(source)))?;
-    compile_execution_model_to_runtime(&execution, event_callback).map_err(|error| {
-        if let RuntimeError::Jit(error) = error {
-            return RuntimeError::Jit(error.with_source(source));
+    let compiled =
+        compile_execution_model_to_runtime(&execution, event_callback).map_err(|error| {
+            if let RuntimeError::Jit(error) = error {
+                return RuntimeError::Jit(error.with_source(source));
+            }
+            error
+        })?;
+    // The regional compiler accepts one model and has no model selector.
+    // Keep the original text so it can bound the arithmetic before folding.
+    #[cfg(feature = "regions")]
+    if analyzed.models.len() == 1 {
+        let mut compiled = compiled;
+        match &mut compiled {
+            CompiledRuntimeModel::Ode(model) => model.retain_dsl_source(source),
+            CompiledRuntimeModel::Analytical(model) => model.retain_dsl_source(source),
+            CompiledRuntimeModel::Sde(_) => {}
         }
-        error
-    })
+        return Ok(compiled);
+    }
+    Ok(compiled)
 }
 
 /// Compile a compiled execution model to an executable runtime model.
@@ -407,6 +425,100 @@ out(cp) = central / v ~ continuous()
     fn compile_runtime_model(source: &str, model_name: &str) -> CompiledRuntimeModel {
         compile_module_source_to_runtime(source, Some(model_name), |_, _| {})
             .expect("compile jit runtime model")
+    }
+
+    #[cfg(feature = "regions")]
+    mod regional_source {
+        use super::*;
+        use crate::{
+            regions::RegionalModel, AssayErrorModel, AssayErrorModels, Cache, Data, ErrorPoly,
+        };
+
+        const ANALYTICAL: &str = r#"
+name = decay
+kind = analytical
+params = ke, v
+states = central
+outputs = cp
+bolus(oral) -> central
+structure = one_compartment
+out(cp) = central / v
+"#;
+
+        fn check_source(model: &impl Equation, expected: &str, route: &str) {
+            let source = model.regional_source().unwrap();
+            assert_eq!(source, expected);
+            let subject = Subject::builder("p")
+                .bolus(0.0, 1.0, route)
+                .observation(1.0, 0.5, "cp")
+                .build();
+            let errors = AssayErrorModels::new()
+                .add(
+                    "cp",
+                    AssayErrorModel::additive_fixed(ErrorPoly::new(1., 0., 0., 0.), 0.),
+                )
+                .unwrap();
+            let regional = RegionalModel::from_equation(
+                model,
+                &Data::new(vec![subject]),
+                &errors,
+                Default::default(),
+            )
+            .unwrap();
+            assert_eq!(regional.parameters(), ["ke", "v"]);
+        }
+
+        #[test]
+        fn single_ode_owns_its_source_until_the_model_is_replaced() {
+            let mut input = NUMERIC_ROUTE_LABELS_RUNTIME_DSL.to_owned();
+            let CompiledRuntimeModel::Ode(model) =
+                compile_module_source_to_runtime(&input, None, |_, _| {}).unwrap()
+            else {
+                panic!("expected an ODE");
+            };
+            input.clear();
+            let mut edited = model.clone().disable_cache().with_tolerances(1e-8, 1e-9);
+            check_source(&edited, NUMERIC_ROUTE_LABELS_RUNTIME_DSL, "10");
+            let execution =
+                pharmsol_dsl::compile_model(MULTI_DIGIT_OUTPUT_ORDER_RUNTIME_DSL).unwrap();
+            let replacement = crate::dsl::compile_ode_model_to_jit(&execution).unwrap();
+            assert_eq!(replacement.regional_source(), None);
+            *edited.model_mut() = replacement.model().clone();
+            assert_eq!(edited.regional_source(), None);
+            assert_eq!(
+                model.regional_source(),
+                Some(NUMERIC_ROUTE_LABELS_RUNTIME_DSL)
+            );
+        }
+
+        #[test]
+        fn named_single_analytical_source_belongs_to_the_original_driver() {
+            let CompiledRuntimeModel::Analytical(model) =
+                compile_runtime_model(ANALYTICAL, "decay")
+            else {
+                panic!("expected an analytical model");
+            };
+            let mut edited = model.clone().with_cache_capacity(8);
+            check_source(&edited, ANALYTICAL, "oral");
+            let different_driver = RuntimeOdeModel::from_model(model.model().clone());
+            assert_eq!(different_driver.regional_source(), None);
+            let _ = edited.model_mut();
+            assert_eq!(edited.regional_source(), None);
+            assert_eq!(model.regional_source(), Some(ANALYTICAL));
+        }
+
+        #[test]
+        fn explicit_selection_from_a_multi_model_module_has_no_single_source() {
+            for name in ["one_cmt_oral_iv", "one_cmt_abs"] {
+                match compile_runtime_model(corpus_source(), name) {
+                    CompiledRuntimeModel::Ode(model) => assert_eq!(model.regional_source(), None),
+                    CompiledRuntimeModel::Analytical(model) => {
+                        assert_eq!(model.regional_source(), None)
+                    }
+                    _ => panic!("expected a deterministic model"),
+                }
+            }
+        }
     }
 
     fn compiled_route_input_index(model: &CompiledRuntimeModel, name: &str) -> Option<usize> {

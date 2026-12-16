@@ -78,6 +78,27 @@ use crate::{
 
 use super::likelihood::Prediction;
 
+// Keep the declaration on the equation, since a JitModel can be rewrapped
+// in a different driver. Clones share the original DSL text.
+#[cfg(feature = "regions")]
+#[derive(Clone, Debug)]
+enum RegionalSource {
+    Generated(&'static str),
+    #[cfg(feature = "dsl")]
+    Compiled(std::sync::Arc<str>),
+}
+
+#[cfg(feature = "regions")]
+impl RegionalSource {
+    fn as_str(&self) -> &str {
+        match self {
+            Self::Generated(source) => source,
+            #[cfg(feature = "dsl")]
+            Self::Compiled(source) => source,
+        }
+    }
+}
+
 /// Prediction container returned by an [`Equation`].
 pub trait Predictions {
     /// Get all predictions as a vector.
@@ -158,6 +179,18 @@ pub trait Equation: Clone + Send + Sync + 'static {
 
     /// Validated metadata attached to this equation, if any.
     fn metadata(&self) -> Option<&ValidatedModelMetadata>;
+
+    /// DSL source for the same model, when available for regional simulation.
+    ///
+    /// [`ode_with_source!`](crate::ode_with_source!) generates both representations
+    /// together. With the `dsl` feature, `compile_module_source_to_runtime` also
+    /// retains single-model ODE and analytical declarations. Implementors must
+    /// return `None` if they cannot guarantee that the equations, labels and
+    /// parameter order match the source.
+    #[cfg(feature = "regions")]
+    fn regional_source(&self) -> Option<&str> {
+        None
+    }
 
     /// Number of state variables.
     fn nstates(&self) -> usize;

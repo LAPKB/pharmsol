@@ -1,0 +1,24 @@
+name: Install MPFR
+description: Install the native libraries for the optional regions feature
+runs:
+  using: composite
+  steps:
+    - if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends pkg-config libmpfr-dev libgmp-dev
+    - if: runner.os == 'macOS'
+      shell: bash
+      run: |
+        brew install pkgconf mpfr gmp
+        echo "PKG_CONFIG_PATH=$(brew --prefix mpfr)/lib/pkgconfig:$(brew --prefix gmp)/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}" >> "$GITHUB_ENV"
+    - if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        $root = $env:VCPKG_INSTALLATION_ROOT
+        if (!$root) { throw 'The Windows runner needs vcpkg' }
+        & "$root\vcpkg.exe" install mpfr:x64-windows-static-md
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        "VCPKG_ROOT=$root" >> $env:GITHUB_ENV
+        "VCPKGRS_TRIPLET=x64-windows-static-md" >> $env:GITHUB_ENV

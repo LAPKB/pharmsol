@@ -6,7 +6,7 @@ use diffsol::{
 };
 use std::{
     cell::{Cell, RefCell},
-    cmp::Ordering,
+    collections::BTreeMap,
     marker::PhantomData,
     sync::LazyLock,
 };
@@ -54,28 +54,47 @@ fn evaluate_rhs<F>(
 struct InfusionTrack {
     input: usize,
     event_times: Vec<f64>,
-    cumulative_rates: Vec<f64>,
+    rates: Vec<f64>,
 }
 
 impl InfusionTrack {
-    fn new(input: usize, mut events: Vec<(f64, f64)>) -> Self {
-        events.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(Ordering::Equal));
-
+    fn new(
+        input: usize,
+        mut events: Vec<(f64, usize)>,
+        infusions: &[InfusionDose],
+    ) -> Result<Self, PharmsolError> {
+        events.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
         let mut event_times = Vec::with_capacity(events.len());
-        let mut cumulative_rates = Vec::with_capacity(events.len());
-        let mut current_rate = 0.0;
-
-        for (time, delta) in events {
-            current_rate += delta;
+        let mut rates = Vec::with_capacity(events.len());
+        // Subtracting a completed rate from a rounded running sum can leave
+        // a phantom input or erase a smaller ongoing infusion. Re-sum only
+        // the active inputs in original order, as in fill_active_rates. The
+        // half-open RHS and closed readout differ only at event boundaries.
+        let mut active = BTreeMap::new();
+        for group in events.chunk_by(|a, b| a.0 == b.0) {
+            let time = group[0].0;
+            for &(_, i) in group {
+                let dose = &infusions[i];
+                if dose.time == time {
+                    active.insert(i, dose.rate());
+                } else {
+                    active.remove(&i);
+                }
+            }
+            let rate = active.values().fold(0.0, |sum, &r| sum + r);
+            if !rate.is_finite() {
+                return Err(PharmsolError::OtherError(format!(
+                    "non-finite total infusion rate for input {input} at t = {time}"
+                )));
+            }
             event_times.push(time);
-            cumulative_rates.push(current_rate);
+            rates.push(rate);
         }
-
-        Self {
+        Ok(Self {
             input,
             event_times,
-            cumulative_rates,
-        }
+            rates,
+        })
     }
 
     fn rate_at(&self, time: f64, left_continuity_time: Option<f64>) -> f64 {
@@ -89,51 +108,13 @@ impl InfusionTrack {
     }
 
     fn rate_at_left(&self, time: f64) -> f64 {
-        if self.event_times.is_empty() {
-            return 0.0;
-        }
-
-        let event_search = self
-            .event_times
-            .binary_search_by(|probe| probe.partial_cmp(&time).unwrap_or(Ordering::Less));
-
-        match event_search {
-            Ok(mut idx) => {
-                while idx > 0 && self.event_times[idx - 1] == time {
-                    idx -= 1;
-                }
-
-                if idx == 0 {
-                    0.0
-                } else {
-                    self.cumulative_rates[idx - 1]
-                }
-            }
-            Err(0) => 0.0,
-            Err(idx) => self.cumulative_rates[idx - 1],
-        }
+        let n = self.event_times.partition_point(|&t| t < time);
+        self.rates[..n].last().copied().unwrap_or(0.0)
     }
 
     fn rate_at_right(&self, time: f64) -> f64 {
-        if self.event_times.is_empty() {
-            return 0.0;
-        }
-
-        match self
-            .event_times
-            .binary_search_by(|probe| probe.partial_cmp(&time).unwrap_or(Ordering::Less))
-        {
-            Ok(mut idx) => {
-                while idx + 1 < self.event_times.len()
-                    && self.event_times[idx + 1] == self.event_times[idx]
-                {
-                    idx += 1;
-                }
-                self.cumulative_rates[idx]
-            }
-            Err(0) => 0.0,
-            Err(idx) => self.cumulative_rates[idx - 1],
-        }
+        let n = self.event_times.partition_point(|&t| t <= time);
+        self.rates[..n].last().copied().unwrap_or(0.0)
     }
 }
 
@@ -171,9 +152,9 @@ impl IntegrationSchedule {
             });
         }
 
-        let mut per_input: Vec<Vec<(f64, f64)>> = vec![Vec::new(); ndrugs];
+        let mut per_input: Vec<Vec<(f64, usize)>> = vec![Vec::new(); ndrugs];
         let mut saw_infusion = false;
-        for infusion in infusions {
+        for (i, infusion) in infusions.iter().enumerate() {
             saw_infusion = true;
             if infusion.duration <= 0.0 {
                 continue;
@@ -184,11 +165,10 @@ impl IntegrationSchedule {
                 return Err(PharmsolError::InputOutOfRange { input, ndrugs });
             }
 
-            let rate = infusion.rate();
             let end = infusion.end();
 
-            per_input[input].push((infusion.time, rate));
-            per_input[input].push((end, -rate));
+            per_input[input].push((infusion.time, i));
+            per_input[input].push((end, i));
             integration_boundary_times.push(infusion.time);
             integration_boundary_times.push(end);
             discontinuity_times.push(infusion.time);
@@ -216,10 +196,10 @@ impl IntegrationSchedule {
                 if events.is_empty() {
                     None
                 } else {
-                    Some(InfusionTrack::new(input, events))
+                    Some(InfusionTrack::new(input, events, infusions))
                 }
             })
-            .collect();
+            .collect::<Result<Vec<_>, _>>()?;
 
         Ok(Self {
             tracks,
@@ -828,6 +808,43 @@ mod tests {
     use crate::Covariate;
     use diffsol::{NonLinearOpJacobian, OdeEquations, Vector};
     use std::cell::Cell;
+
+    #[test]
+    fn small_input_survives_the_end_of_an_overlapping_large_input() {
+        let infusions = [
+            InfusionDose {
+                time: 0.,
+                duration: 1.,
+                amount: 1e20,
+                input: 0,
+            },
+            InfusionDose {
+                time: -0.,
+                duration: 2.,
+                amount: 2.,
+                input: 0,
+            },
+            InfusionDose {
+                time: 1.,
+                duration: 0.5,
+                amount: 1.,
+                input: 0,
+            },
+        ];
+        let s = IntegrationSchedule::new(1, &infusions, &[], &[]).unwrap();
+        let track = &s.tracks[0];
+        assert_eq!(track.rate_at_left(0.), 0.);
+        assert_eq!(track.rate_at_left(1.), 1e20);
+        assert_eq!(track.rate_at_right(1.), 3.);
+        assert_eq!(track.rate_at_right(1.5), 1.);
+        assert_eq!(track.rate_at_left(2.), 1.);
+        assert_eq!(track.rate_at_right(2.), 0.);
+        let huge = InfusionDose {
+            amount: f64::MAX,
+            ..infusions[0]
+        };
+        assert!(IntegrationSchedule::new(1, &[huge, huge], &[], &[]).is_err());
+    }
 
     #[test]
     fn pm_rhs_jvp_zero_direction_skips_callback() {

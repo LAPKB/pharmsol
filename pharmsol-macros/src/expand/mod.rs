@@ -22,7 +22,7 @@ fn covariate_metadata(covariates: &[Ident]) -> TokenStream2 {
         quote! {}
     } else {
         quote! {
-            .covariates([#(::pharmsol::equation::Covariate::continuous(stringify!(#covariates))),*])
+            .covariates([#(::pharmsol::equation::Covariate::continuous(::core::stringify!(#covariates))),*])
         }
     }
 }

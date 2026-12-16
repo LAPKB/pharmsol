@@ -16,6 +16,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: bencherdev/bencher@main
       - name: Track PR Benchmarks with Bencher
+        # Both existing matrices run without MPFR on the self-hosted runner.
         run: |
           bencher run \
           --project pharmsol \
@@ -29,4 +30,4 @@ jobs:
           --err \
           --adapter rust_criterion \
           --github-actions '${{ secrets.GITHUB_TOKEN }}' \
-          cargo bench --all-features
+          cargo bench --features dsl,dsl-jit
