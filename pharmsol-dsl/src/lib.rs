@@ -132,5 +132,5 @@ pub use execution::{
     compile_analyzed_model, compile_analyzed_module, CompileError, ExecutionModel, ExecutionModule,
 };
 pub use parser::{parse_model, parse_module, MAX_NESTING_DEPTH};
-pub use pipeline::{compile_model, compile_module, DslError};
+pub use pipeline::{compile_model, compile_model_preserving_arithmetic, compile_module, DslError};
 pub use syntax::*;
