@@ -367,7 +367,16 @@ impl<M: OdeModel> ODE<M> {
         // restart for a zero-length segment.
         let mut pending_reinit = false;
 
-        for (index, step) in run.steps.iter().enumerate() {
+        // Nothing after the last observation can change a prediction.
+        let steps = match run
+            .steps
+            .iter()
+            .rposition(|step| matches!(step, Step::Observation { .. }))
+        {
+            Some(last) => &run.steps[..=last],
+            None => return Ok(()),
+        };
+        for (index, step) in steps.iter().enumerate() {
             match *step {
                 Step::Bolus {
                     time,
@@ -409,10 +418,7 @@ impl<M: OdeModel> ODE<M> {
 
             // A model without states has nothing to integrate (and diffsol
             // cannot factor an empty system).
-            let next = run
-                .steps
-                .get(index + 1)
-                .filter(|_| self.model.nstates() > 0);
+            let next = steps.get(index + 1).filter(|_| self.model.nstates() > 0);
             if let Some(next) = next {
                 advance_solver_to_event(
                     solver,
