@@ -257,14 +257,18 @@ impl IntegrationSchedule {
             .sum()
     }
 
+    /// Write the infusion rates active at `time` into `rateiv`.
+    ///
+    /// `rateiv` must be a buffer that only this method writes to: inputs
+    /// without an infusion track are never touched, so they stay zero.
     fn fill_rate_vector(&self, time: f64, rateiv: &mut V) {
+        if self.tracks.is_empty() {
+            return;
+        }
         let left_continuity_time = self.left_continuity_time.get();
-        rateiv.fill(0.0);
+        let rateiv = rateiv.batch_as_mut_slice(0);
         for track in &self.tracks {
-            let rate = track.rate_at(time, left_continuity_time);
-            if rate != 0.0 {
-                rateiv[track.input] = rate;
-            }
+            rateiv[track.input] = track.rate_at(time, left_continuity_time);
         }
     }
 }
