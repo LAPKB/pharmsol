@@ -346,7 +346,7 @@ impl Covariate {
 
     /// [`Self::interpolate`] without the error type: `CovariateError` is large
     /// and needs dropping, which is measurable in a right-hand side.
-    fn value_at(&self, time: f64) -> Option<f64> {
+    pub(crate) fn value_at(&self, time: f64) -> Option<f64> {
         // Finite segments are ordered and disjoint, so the first one ending
         // after `time` is the only one that can contain it.
         let ends_by_time = |segment: &CovariateSegment| segment.to.is_some_and(|end| end <= time);

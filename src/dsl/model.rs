@@ -361,6 +361,8 @@ pub struct JitModel {
     metadata: Arc<ValidatedModelMetadata>,
     route_semantics: Arc<RouteInputSemantics>,
     analytical: Option<Arc<AnalyticalPlan>>,
+    /// Whether the artifact has a derive function; asked before every call.
+    has_derive: bool,
     artifact: Arc<dyn RuntimeArtifact>,
 }
 
@@ -400,6 +402,7 @@ impl JitModel {
             metadata,
             route_semantics,
             analytical,
+            has_derive: artifact.has_function(ModelFunctionKind::Derive),
             artifact,
         })
     }
@@ -444,7 +447,7 @@ impl JitModel {
         }
     }
 
-    /// Reject a buffer shorter than the compiled code will read or write.
+    /// Report a buffer shorter than the compiled code will read or write.
     ///
     /// Compiled functions take raw pointers, so this is what keeps the safe
     /// [`Model`] methods sound when they are called directly.
@@ -458,14 +461,45 @@ impl JitModel {
         Ok(())
     }
 
-    /// Check a workspace against this model; one from another model may be
-    /// too small. The zero buffers are taken out while in use and checked as
-    /// the state and route arguments instead.
-    fn check_workspace(&self, ws: &JitWorkspace) -> Result<(), PharmsolError> {
-        let info = &self.info;
+    /// Check the buffers of one compiled call against this model. A workspace
+    /// from another model may be too small. Its zero buffers are taken out
+    /// while in use and checked as the state and route arguments instead.
+    #[inline]
+    fn check_buffers(
+        &self,
+        ws: &JitWorkspace,
+        state: &[f64],
+        p: &[f64],
+        routes: &[f64],
+    ) -> Result<(), PharmsolError> {
+        let info = &*self.info;
+        let long_enough = ws.covariates.len() >= info.covariates.len()
+            && ws.derived.len() >= info.derived_len
+            && ws.route_values.len() >= info.route_len
+            && state.len() >= info.state_len
+            && p.len() >= info.parameters.len()
+            && routes.len() >= info.route_len;
+        if long_enough {
+            return Ok(());
+        }
+        self.report_short_buffer(ws, state, p, routes)
+    }
+
+    #[cold]
+    fn report_short_buffer(
+        &self,
+        ws: &JitWorkspace,
+        state: &[f64],
+        p: &[f64],
+        routes: &[f64],
+    ) -> Result<(), PharmsolError> {
+        let info = &*self.info;
         self.check_len("covariate", ws.covariates.len(), info.covariates.len())?;
         self.check_len("derived", ws.derived.len(), info.derived_len)?;
-        self.check_len("route value", ws.route_values.len(), info.route_len)
+        self.check_len("route value", ws.route_values.len(), info.route_len)?;
+        self.check_len("state", state.len(), info.state_len)?;
+        self.check_len("parameter", p.len(), info.parameters.len())?;
+        self.check_len("route", routes.len(), info.route_len)
     }
 
     /// Interpolate covariates and run the derive function, if any, into
@@ -473,6 +507,7 @@ impl JitModel {
     ///
     /// Every compiled call goes through here first, so this also checks the
     /// workspace and the state, parameter and route buffers.
+    #[inline]
     fn refresh_derived(
         &self,
         ws: &mut JitWorkspace,
@@ -482,17 +517,14 @@ impl JitModel {
         cov: &Covariates,
         routes: &[f64],
     ) -> Result<(), PharmsolError> {
-        self.check_workspace(ws)?;
-        self.check_len("state", state.len(), self.info.state_len)?;
-        self.check_len("parameter", p.len(), self.info.parameters.len())?;
-        self.check_len("route", routes.len(), self.info.route_len)?;
+        self.check_buffers(ws, state, p, routes)?;
         for covariate in &self.info.covariates {
-            ws.covariates[covariate.index] = match cov.get_covariate(&covariate.name) {
-                Some(values) => values.interpolate(time).unwrap_or(f64::NAN),
-                None => f64::NAN,
-            };
+            ws.covariates[covariate.index] = cov
+                .get_covariate(&covariate.name)
+                .and_then(|values| values.value_at(time))
+                .unwrap_or(f64::NAN);
         }
-        if !self.has_function(ModelFunctionKind::Derive) {
+        if !self.has_derive {
             ws.derived.fill(0.0);
             return Ok(());
         }
@@ -566,6 +598,7 @@ impl JitModel {
 
     /// Evaluate a state-derivative function (dynamics, drift or diffusion).
     #[allow(clippy::too_many_arguments)]
+    #[inline]
     fn derivative(
         &self,
         ws: &mut JitWorkspace,
