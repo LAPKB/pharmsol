@@ -1,4 +1,4 @@
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::{
     collections::{BTreeMap, HashMap},
     fmt,
@@ -423,13 +423,81 @@ impl fmt::Display for Covariate {
     }
 }
 
+/// Covariates sorted by name.
+///
+/// The right-hand side looks covariates up by name on every call. For the few
+/// covariates a subject has, scanning a slice (and comparing lengths first) is
+/// much cheaper than descending a `BTreeMap`. Iteration order, `Debug` output
+/// and the serialized form are those of a `BTreeMap<String, Covariate>`.
+#[derive(Clone, Default)]
+struct CovariateMap(Vec<(String, Covariate)>);
+
+impl CovariateMap {
+    #[inline]
+    fn get(&self, name: &str) -> Option<&Covariate> {
+        self.0
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, covariate)| covariate)
+    }
+
+    fn position(&self, name: &str) -> Result<usize, usize> {
+        self.0.binary_search_by(|(key, _)| key.as_str().cmp(name))
+    }
+
+    fn get_mut(&mut self, name: &str) -> Option<&mut Covariate> {
+        let index = self.position(name).ok()?;
+        Some(&mut self.0[index].1)
+    }
+
+    fn insert(&mut self, name: String, covariate: Covariate) {
+        match self.position(&name) {
+            Ok(index) => self.0[index].1 = covariate,
+            Err(index) => self.0.insert(index, (name, covariate)),
+        }
+    }
+
+    fn remove(&mut self, name: &str) -> Option<Covariate> {
+        let index = self.position(name).ok()?;
+        Some(self.0.remove(index).1)
+    }
+
+    fn iter(&self) -> impl Iterator<Item = (&String, &Covariate)> {
+        self.0.iter().map(|(name, covariate)| (name, covariate))
+    }
+
+    fn values(&self) -> impl Iterator<Item = &Covariate> {
+        self.0.iter().map(|(_, covariate)| covariate)
+    }
+}
+
+impl fmt::Debug for CovariateMap {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_map().entries(self.iter()).finish()
+    }
+}
+
+impl Serialize for CovariateMap {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_map(self.iter())
+    }
+}
+
+impl<'de> Deserialize<'de> for CovariateMap {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        // The map sorts the names and keeps the last of any duplicates.
+        let map = BTreeMap::<String, Covariate>::deserialize(deserializer)?;
+        Ok(Self(map.into_iter().collect()))
+    }
+}
+
 /// A collection of [Covariate]s
 ///
 /// This struct provides methods to manage multiple covariates and retrieve
 /// interpolated values for all covariates at specific time points.
 #[derive(Serialize, Clone, Debug, Deserialize)]
 pub struct Covariates {
-    covariates: BTreeMap<String, Covariate>,
+    covariates: CovariateMap,
 }
 
 impl Default for Covariates {
@@ -442,7 +510,7 @@ impl Covariates {
     /// Create a new empty collection of covariates
     pub fn new() -> Self {
         Covariates {
-            covariates: BTreeMap::new(),
+            covariates: CovariateMap::default(),
         }
     }
 
@@ -514,11 +582,11 @@ impl Covariates {
 
     /// Produce a content-based hash of all covariates.
     ///
-    /// The internal `BTreeMap` guarantees deterministic iteration order.
+    /// Covariates are kept sorted by name, so the iteration order is deterministic.
     pub fn hash(&self) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut hasher = ahash::AHasher::default();
-        for (name, covariate) in &self.covariates {
+        for (name, covariate) in self.covariates.iter() {
             name.hash(&mut hasher);
             covariate.fixed.hash(&mut hasher);
             for (time, value) in &covariate.observations {
@@ -537,6 +605,7 @@ impl Covariates {
     }
 
     /// Get access to a specific covariate by name
+    #[inline]
     pub fn get_covariate(&self, name: &str) -> Option<&Covariate> {
         self.covariates.get(name)
     }
@@ -604,7 +673,7 @@ impl Covariates {
     /// A HashMap mapping covariate names to their interpolated values at the specified time
     pub fn to_hashmap(&mut self, time: f64) -> Result<HashMap<String, f64>, CovariateError> {
         self.covariates
-            .iter_mut()
+            .iter()
             .map(|(name, covariate)| {
                 covariate
                     .interpolate(time)
@@ -941,6 +1010,45 @@ mod tests {
             69.0,
             "Subject 2 weight at time 48 should be 69.0"
         );
+    }
+
+    /// The storage is a sorted list, but it must keep looking like the
+    /// `BTreeMap` it replaced: same order, serialized form and `Debug` output.
+    #[test]
+    fn covariates_storage_matches_btreemap() {
+        let mut covariates = Covariates::new();
+        let mut expected = BTreeMap::new();
+        for (name, value) in [("wt", 70.0), ("age", 35.0), ("crcl", 90.0), ("a", 1.0)] {
+            covariates.add_observation(name, 0.0, value);
+            let mut covariate = Covariate::new(name.to_string(), false);
+            covariate.add_observation(0.0, value);
+            expected.insert(name.to_string(), covariate);
+        }
+
+        assert_eq!(
+            format!("{:?}", covariates.covariates),
+            format!("{expected:?}")
+        );
+        let json = serde_json::to_string(&covariates).unwrap();
+        assert_eq!(
+            json,
+            format!(
+                "{{\"covariates\":{}}}",
+                serde_json::to_string(&expected).unwrap()
+            )
+        );
+        let restored: Covariates = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored.hash(), covariates.hash());
+
+        assert!(covariates.get_covariate("ag").is_none());
+        assert_eq!(covariates.remove_covariate("crcl").unwrap().name(), "crcl");
+        assert!(covariates.get_covariate("crcl").is_none());
+        assert!(covariates.get_covariate_mut("wt").is_some());
+
+        // Adding an existing name replaces the covariate.
+        covariates.add_covariate("wt".into(), Covariate::new("wt".into(), true));
+        assert!(covariates.get_covariate("wt").unwrap().fixed());
+        assert_eq!(covariates.covariates().len(), 3);
     }
 
     #[test]
