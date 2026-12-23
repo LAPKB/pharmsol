@@ -22,6 +22,7 @@ type T = <M as MatrixCommon>::T;
 /// rates. Passing `active_rateiv` lets a directional derivative reuse exactly
 /// the same rates for its base and perturbed states.
 #[allow(clippy::too_many_arguments)]
+#[inline]
 fn evaluate_rhs<F>(
     func: &F,
     p_as_v: &V,
@@ -261,6 +262,7 @@ impl IntegrationSchedule {
     ///
     /// `rateiv` must be a buffer that only this method writes to: inputs
     /// without an infusion track are never touched, so they stay zero.
+    #[inline]
     fn fill_rate_vector(&self, time: f64, rateiv: &mut V) {
         if self.tracks.is_empty() {
             return;
