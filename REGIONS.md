@@ -40,6 +40,10 @@ let cell = model.enclose(&[(0.30, 0.40), (7.0, 9.0)])?;
 
 Use `RegionalModel::new(source, &data, &errors, config)` for DSL text. The macro supports straight-line scalar expressions, immutable locals, named states and inputs, initialization and supported bolus lags. Arbitrary Rust callbacks require the ordinary simulator. Unsupported equations and invalid inputs return errors.
 
+With the optional `macro-source` feature, the ordinary `ode!` and `analytical!` macros retain source for supported declarations. This feature enables `regions`. It keeps the native simulator and requires no JIT. Check `equation.regional_source().is_some()` to see whether a declaration can provide its source.
+
+Simple arithmetic on declared inputs is supported. A captured constant, external helper or unsupported route can leave the equation without source. In that case the native simulator still works and `RegionalModel::from_equation` returns `RegionError::Unsupported`.
+
 ## Use the result
 
 - `at` and `enclose` return a log likelihood enclosure for each subject. All observations for a subject use the same parameter vector. Measured values use Gaussian densities. Below- and above-limit observations use their respective tail probabilities.

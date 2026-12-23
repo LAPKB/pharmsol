@@ -142,7 +142,13 @@ pub use nalgebra::dmatrix;
 pub use parameters::{ParameterError, ParameterOrder, Parameters};
 pub use pharmsol_dsl::effect50;
 #[doc(hidden)]
-pub use pharmsol_macros::{analytical as __analytical_impl, ode as __ode_impl, sde as __sde_impl};
+pub use pharmsol_macros::sde as __sde_impl;
+#[cfg(not(feature = "macro-source"))]
+#[doc(hidden)]
+pub use pharmsol_macros::{analytical as __analytical_impl, ode as __ode_impl};
+#[cfg(feature = "macro-source")]
+#[doc(hidden)]
+pub use pharmsol_macros::{retained_analytical as __analytical_impl, retained_ode as __ode_impl};
 pub use std::collections::HashMap;
 
 /// Define an ODE (ordinary differential equation) model.

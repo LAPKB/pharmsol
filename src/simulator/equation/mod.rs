@@ -278,9 +278,8 @@ pub(crate) fn salted_parameters_hash(parameters: &[f64], salt: u64) -> u64 {
     let mut hasher = ahash::AHasher::default();
     salt.hash(&mut hasher);
     for &value in parameters {
-        // Normalize -0.0 to 0.0 for consistent hashing
-        let bits = if value == 0.0 { 0u64 } else { value.to_bits() };
-        bits.hash(&mut hasher);
+        // User callbacks may distinguish the signs of zero.
+        value.to_bits().hash(&mut hasher);
     }
     hasher.finish()
 }

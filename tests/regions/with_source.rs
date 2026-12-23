@@ -50,9 +50,12 @@ fn model_edits_clear_source_only_on_the_edited_clone() {
 #[test]
 fn matching_metadata_does_not_identify_the_equations() {
     let (paired, source) = paired_decay();
+    fn twice(x: f64) -> f64 {
+        2.0 * x
+    }
     let other = pharmsol::ode! {
         name: "decay", params: [ke], states: [central], outputs: [cp],
-        diffeq: |x, _t, dx| { dx[central] = infusion[iv] - 2.0 * ke * x[central]; },
+        diffeq: |x, _t, dx| { dx[central] = infusion[iv] - twice(ke) * x[central]; },
         out: |x, _t, y| { y[cp] = x[central]; },
     };
     assert_eq!(other.metadata(), paired.metadata());
@@ -192,4 +195,86 @@ fn numeric_labels_do_not_mean_vector_indices() {
         .build();
     let values = compare(pair, [("ke", 1.)], &["7"], subject);
     assert!((values[0] - 2. * (1. - (-0.125f64).exp())).abs() < 1e-7);
+}
+
+#[test]
+fn ordinary_macros_retain_only_checked_models_when_enabled() {
+    let ode = pharmsol::ode! {
+        name: "decay", params: [ke], states: [central], outputs: [cp],
+        diffeq: |x, _t, dx| { dx[central] = infusion[iv] - ke * x[central]; },
+        out: |x, _t, y| { y[cp] = x[central]; },
+    };
+    let analytical = pharmsol::analytical! {
+        name: "central_bolus", params: [ke, ka, v], states: [gut, central], outputs: [cp],
+        routes: [bolus(iv) -> central],
+        structure: one_compartment_with_absorption,
+        out: |x, _t, y| { y[cp] = x[central] / v; },
+    };
+    assert_eq!(
+        ode.regional_source().is_some(),
+        cfg!(feature = "macro-source")
+    );
+    assert_eq!(
+        analytical.regional_source().is_some(),
+        cfg!(feature = "macro-source")
+    );
+    let subject = Subject::builder("p")
+        .bolus(0., 2., "iv")
+        .observation(1., (-0.25f64).exp(), "cp")
+        .build();
+    let p = [0.25, 1., 2.];
+    let actual = analytical.predict(&subject, &p).unwrap().flat_predictions()[0];
+    assert!((actual - (-0.25f64).exp()).abs() < 1e-12);
+    if cfg!(feature = "macro-source") {
+        assert_eq!(ode.regional_source(), Some(paired_decay().1));
+        let m = RegionalModel::from_equation(
+            &analytical,
+            &Data::new(vec![subject]),
+            &crate::assay("cp", 1.),
+            Default::default(),
+        )
+        .unwrap();
+        let ll = m.at(&p).unwrap().patients.remove(0);
+        assert!((ll.center + 0.5 * std::f64::consts::TAU.ln()).abs() < 1e-10);
+        assert_eq!(analytical.clone().with_nout(2).regional_source(), None);
+        assert!(analytical.regional_source().is_some());
+    }
+}
+
+#[test]
+fn ordinary_native_callbacks_and_captured_names_have_no_source() {
+    const OFFSET: f64 = 10.;
+    let captured = pharmsol::ode! {
+        name: "external", params: [ke], states: [a], outputs: [cp],
+        diffeq: |_x, _t, dx| { dx[a] = ke; },
+        out: |x, _t, y| { y[cp] = x[a] + OFFSET; },
+    };
+    let mixed = pharmsol::ode! {
+        name: "jump", params: [k], states: [a], outputs: [cp],
+        diffeq: |_x, _t, dx| { dx[a] = bolus[iv] + k - k; },
+        out: |x, _t, y| { y[cp] = x[a]; },
+    };
+    let opaque = pharmsol::analytical! {
+        name: "opaque", params: [ke], states: [a], outputs: [cp],
+        routes: [bolus(iv) -> a], structure: one_compartment,
+        out: |x, _t, y| { y[cp] = if ke > 1. { x[a] } else { 0. }; },
+    };
+    assert!(captured.regional_source().is_none());
+    assert!(mixed.regional_source().is_none());
+    assert!(opaque.regional_source().is_none());
+    macro_rules! stringify {
+        (iv) => {
+            "another"
+        };
+        ($name:tt) => {
+            ::core::stringify!($name)
+        };
+    }
+    let renamed = pharmsol::analytical! {
+        name: "rename", params: [ke], states: [a], outputs: [cp],
+        routes: [bolus(iv) -> a], structure: one_compartment,
+        out: |x, _t, y| { y[cp] = x[a]; },
+    };
+    assert!(renamed.metadata().unwrap().route("another").is_some());
+    assert!(renamed.regional_source().is_none());
 }

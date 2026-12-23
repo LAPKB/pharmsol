@@ -31,6 +31,8 @@ documentation = "https://lapkb.github.io/pharmsol/"
 default = []
 # Validated regional simulation. Only this feature requires system MPFR.
 regions = ["dep:cc", "dep:pkg-config", "dep:vcpkg", "dep:sha2", "dep:bincode", "pharmsol-macros/regions"]
+# Retain a checked subset of ordinary native macro declarations for regions.
+macro-source = ["regions"]
 dsl = [
     "dep:cranelift",
     "dep:cranelift-jit",

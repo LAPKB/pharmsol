@@ -3,8 +3,8 @@
 //! and guess what a callback or a dynamically chosen state might mean.
 use crate::{
     analysis::{closure_param_names, ClosureBodyUsage},
-    input::{ode_rhs_input, OdeInput},
-    symbols::{OdeRouteKind, RoutePropertyEntry, SymbolicIndex},
+    input::{ode_rhs_input, AnalyticalInput, OdeInput},
+    symbols::{OdeRouteDecl, OdeRouteKind, RoutePropertyEntry, SymbolicIndex},
 };
 use proc_macro2::{Group, Span, TokenStream, TokenTree};
 use quote::quote;
@@ -223,7 +223,7 @@ enum Section {
 }
 
 struct Scope<'a> {
-    input: &'a OdeInput,
+    input: &'a Declaration<'a>,
     section: Section,
     names: BTreeMap<String, String>,
     state: Option<String>,
@@ -262,7 +262,7 @@ impl<'a> Visit<'a> for Attributes {
     }
 }
 impl<'a> Scope<'a> {
-    fn new(input: &'a OdeInput, c: &ExprClosure, section: Section) -> Result<Self> {
+    fn new(input: &'a Declaration<'a>, c: &ExprClosure, section: Section) -> Result<Self> {
         let mut attrs = Attributes::default();
         attrs.visit_expr_closure(c);
         if let Some(e) = attrs.0 {
@@ -289,7 +289,7 @@ impl<'a> Scope<'a> {
             _ => return Err(Error::new_spanned(c, "unsupported closure arguments")),
         };
         let mut names = BTreeMap::new();
-        for p in input.params.iter().chain(&input.covariates) {
+        for p in input.params.iter().chain(input.covariates) {
             let k = p.to_string();
             if k == "time" || args.contains(&k) {
                 return Err(Error::new_spanned(
@@ -362,7 +362,7 @@ impl<'a> Scope<'a> {
                 }
                 Ok(format!("{value:?}"))
             }
-            Expr::Group(g) => self.expr(&g.expr),
+            Expr::Group(g) if self.input.paired => self.expr(&g.expr),
             Expr::Paren(p) => self.expr(&p.expr),
             Expr::Unary(u) if matches!(u.op, UnOp::Neg(_)) => {
                 Ok(format!("(-{})", self.expr(&u.expr)?))
@@ -381,7 +381,7 @@ impl<'a> Scope<'a> {
                     self.expr(&x.right)?
                 ))
             }
-            Expr::MethodCall(m) if m.turbofish.is_none() => {
+            Expr::MethodCall(m) if self.input.paired && m.turbofish.is_none() => {
                 let op = m.method.to_string();
                 let a = self.expr(&m.receiver)?;
                 match (op.as_str(), m.args.len()) {
@@ -433,7 +433,106 @@ pub(crate) fn lag_invocation(body: &Expr) -> Result<&syn::Macro> {
     Ok(mac)
 }
 
+struct Declaration<'a> {
+    name: &'a syn::LitStr,
+    params: &'a [syn::Ident],
+    states: &'a [syn::Ident],
+    outputs: &'a [SymbolicIndex],
+    covariates: &'a [syn::Ident],
+    routes: &'a [OdeRouteDecl],
+    lag: Option<&'a ExprClosure>,
+    init: Option<&'a ExprClosure>,
+    diffeq: Option<&'a ExprClosure>,
+    out: &'a ExprClosure,
+    structure: Option<&'a syn::Ident>,
+    paired: bool,
+}
+
 fn lower(input: &OdeInput) -> Result<String> {
+    ode_declaration(input, true)
+}
+
+fn ode_declaration(input: &OdeInput, paired: bool) -> Result<String> {
+    lower_model(&Declaration {
+        name: &input.name,
+        params: &input.params,
+        states: &input.states,
+        outputs: &input.outputs,
+        covariates: &input.covariates,
+        routes: &input.routes,
+        lag: input.lag.as_ref(),
+        init: input.init.as_ref(),
+        diffeq: Some(&input.diffeq),
+        out: &input.out,
+        structure: None,
+        paired,
+    })
+}
+
+// Ordinary macros retain the unmodified native closure. Never assume that
+// a user-defined macro, helper, type-dependent method or invisible group
+// has the same semantics as its spelling in a generated model.
+pub(crate) fn ordinary_ode(input: &OdeInput) -> Option<String> {
+    if input.lag.is_some() {
+        return None;
+    }
+    // A native bolus is a difference of two flows. In a combined
+    // expression that subtraction may lose the entire dose.
+    let Expr::Block(b) = input.diffeq.body.as_ref() else {
+        return None;
+    };
+    let direct = b.block.stmts.iter().filter(|s| matches!(s,
+        Stmt::Expr(Expr::Assign(x), _) if matches!(ode_rhs_input(&x.right), Ok(Some((OdeRouteKind::Bolus, _))))
+    )).count();
+    if direct
+        != input
+            .routes
+            .iter()
+            .filter(|r| r.kind == OdeRouteKind::Bolus)
+            .count()
+    {
+        return None;
+    }
+    ode_declaration(input, false).ok()
+}
+
+pub(crate) fn ordinary_analytical(input: &AnalyticalInput) -> Option<String> {
+    // All built-in kernels have one central rate channel.
+    let central = usize::from(input.structure.to_string().ends_with("_with_absorption"));
+    let mut infusions = input
+        .routes
+        .iter()
+        .filter(|r| r.kind == OdeRouteKind::Infusion);
+    if !input.derived.is_empty()
+        || input.derive.is_some()
+        || input.lag.is_some()
+        || input.fa.is_some()
+        || input.routes.is_empty()
+        || infusions
+            .next()
+            .is_some_and(|r| input.states.get(central) != Some(&r.destination))
+        || infusions.next().is_some()
+    {
+        return None;
+    }
+    lower_model(&Declaration {
+        name: &input.name,
+        params: &input.params,
+        states: &input.states,
+        outputs: &input.outputs,
+        covariates: &input.covariates,
+        routes: &input.routes,
+        lag: None,
+        init: input.init.as_ref(),
+        diffeq: None,
+        out: &input.out,
+        structure: Some(&input.structure),
+        paired: false,
+    })
+    .ok()
+}
+
+fn lower_model(input: &Declaration<'_>) -> Result<String> {
     let model = input.name.value();
     let fail = |msg: &str| Error::new_spanned(&input.name, msg);
     if !model.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
@@ -448,7 +547,12 @@ fn lower(input: &OdeInput) -> Result<String> {
     let states: Vec<_> = input.states.iter().map(ToString::to_string).collect();
     let outputs: Vec<_> = input.outputs.iter().map(SymbolicIndex::name).collect();
     let mut reserved = BTreeSet::<String>::new();
-    let mut lines = vec![format!("name = {model}"), "kind = ode".into()];
+    let kind = if input.structure.is_some() {
+        "analytical"
+    } else {
+        "ode"
+    };
+    let mut lines = vec![format!("name = {model}"), format!("kind = {kind}")];
     for (field, items) in [
         ("params", &params),
         ("covariates", &cov),
@@ -459,6 +563,17 @@ fn lower(input: &OdeInput) -> Result<String> {
             lines.push(format!("{field} = {}", items.join(", ")));
         }
         reserved.extend(items.iter().cloned());
+    }
+    if let Some(structure) = input.structure {
+        for route in input.routes {
+            let op = if route.kind == OdeRouteKind::Bolus {
+                "bolus"
+            } else {
+                "infusion"
+            };
+            lines.push(format!("{op}({}) -> {}", route.input, route.destination));
+        }
+        lines.push(format!("structure = {structure}"));
     }
     reserved.extend(input.routes.iter().map(|r| r.input.name()));
     if reserved.iter().any(|k| {
@@ -472,10 +587,10 @@ fn lower(input: &OdeInput) -> Result<String> {
     reserved.extend(["bolus", "infusion"].map(|s| s.to_owned()));
     let mut count = 0usize;
     for (section, closure) in [
-        (Section::Lag, input.lag.as_ref()),
-        (Section::Init, input.init.as_ref()),
-        (Section::Field, Some(&input.diffeq)),
-        (Section::Output, Some(&input.out)),
+        (Section::Lag, input.lag),
+        (Section::Init, input.init),
+        (Section::Field, input.diffeq),
+        (Section::Output, Some(input.out)),
     ] {
         let Some(c) = closure else { continue };
         let mut scope = Scope::new(input, c, section)?;
@@ -529,7 +644,7 @@ fn lower(input: &OdeInput) -> Result<String> {
         }
         for stmt in &b.block.stmts {
             match stmt {
-                Stmt::Local(local) => {
+                Stmt::Local(local) if input.paired => {
                     let bad = || {
                         Error::new_spanned(
                             local,
@@ -591,7 +706,7 @@ fn lower(input: &OdeInput) -> Result<String> {
         || m.states.iter().map(|s| &s.name).ne(&states)
         || m.outputs.iter().map(|s| &s.name).ne(&outputs)
         || m.routes.len() != input.routes.len()
-        || m.routes.iter().zip(&input.routes).any(|(slot, route)| {
+        || m.routes.iter().zip(input.routes).any(|(slot, route)| {
             let kind = match route.kind {
                 OdeRouteKind::Bolus => pharmsol_dsl::RouteKind::Bolus,
                 OdeRouteKind::Infusion => pharmsol_dsl::RouteKind::Infusion,
