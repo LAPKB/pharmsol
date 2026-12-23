@@ -67,6 +67,14 @@ fn oral_absorption_tracks_reference() {
     let params = vec![1.0, 0.1, 1.0];
     let (analytical, ode) = absorption_models();
 
+    // At 1 h only the oral dose contributes. Two models with the same
+    // routing mistake could still agree with each other.
+    let p = parameters_for_analytical("absorption", &analytical, &["ka", "ke", "v"], &params);
+    let predicted = analytical.predict(&subject, &p).unwrap();
+    let (ka, ke, v) = (params[0], params[1], params[2]);
+    let expected = 100.0 * ka / (v * (ka - ke)) * ((-ke).exp() - (-ka).exp());
+    assert!((predicted.flat_predictions()[1] - expected).abs() < 1e-10);
+
     assert_models_agree(
         "absorption",
         &analytical,
@@ -261,8 +269,9 @@ fn absorption_models() -> (equation::Analytical, equation::ODE) {
     let ode = equation::ODE::new(
         |x, p, _t, dx, b, rateiv, _cov| {
             fetch_params!(p, ka, ke, _v);
-            dx[0] = -ka * x[0] + b[0];
-            dx[1] = ka * x[0] - ke * x[1] + rateiv[0] + b[1];
+            // Bolus slots follow the declared routes (load, oral).
+            dx[0] = -ka * x[0] + b[1];
+            dx[1] = ka * x[0] - ke * x[1] + rateiv[0] + b[0];
         },
         |_p, _t, _cov| lag! {},
         |_p, _t, _cov| fa! {},
