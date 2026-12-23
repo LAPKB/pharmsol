@@ -8,6 +8,9 @@ use thiserror::Error;
 
 const NO_LEFT_CONTINUITY_TIME: u64 = u64::MAX;
 
+/// With more segments than this, a binary search beats scanning them.
+const MAX_SCANNED_SEGMENTS: usize = 8;
+
 /// Error type for covariate operations
 #[derive(Error, Debug, Clone, Serialize, Deserialize)]
 pub enum CovariateError {
@@ -338,40 +341,70 @@ impl Covariate {
     /// Interpolate between observations, carrying endpoint values outside their range.
     #[inline]
     pub fn interpolate(&self, time: f64) -> Result<f64, CovariateError> {
-        if self.segments.is_empty() {
-            return Err(CovariateError::MissingSegments);
-        }
+        self.value_at(time).ok_or(CovariateError::MissingSegments)
+    }
 
+    /// [`Self::interpolate`] without the error type: `CovariateError` is large
+    /// and needs dropping, which is measurable in a right-hand side.
+    fn value_at(&self, time: f64) -> Option<f64> {
+        // Finite segments are ordered and disjoint, so the first one ending
+        // after `time` is the only one that can contain it.
+        let ends_by_time = |segment: &CovariateSegment| segment.to.is_some_and(|end| end <= time);
+        let index = if self.segments.len() > MAX_SCANNED_SEGMENTS {
+            self.segments.partition_point(ends_by_time)
+        } else {
+            self.segments
+                .iter()
+                .position(|segment| !ends_by_time(segment))
+                .unwrap_or(usize::MAX)
+        };
+        if let Some(segment) = self.segments.get(index) {
+            if let Some(value) = segment.interpolate(time) {
+                if segment.from == time && index > 0 && self.left_continuity_time() == Some(time) {
+                    let left = self.segments[index - 1].interpolate_at_end(time);
+                    return left.or(Some(value));
+                }
+                return Some(value);
+            }
+        }
+        self.value_by_scan(time)
+    }
+
+    /// The reference rule, for times outside every segment and for observations
+    /// with NaN times, which have no order to search by.
+    #[cold]
+    #[inline(never)]
+    fn value_by_scan(&self, time: f64) -> Option<f64> {
         if self.left_continuity_time() == Some(time) {
-            if let Some(value) = self
+            let left = self
                 .segments
                 .iter()
-                .find_map(|segment| segment.interpolate_at_end(time))
-            {
-                return Ok(value);
+                .find_map(|segment| segment.interpolate_at_end(time));
+            if left.is_some() {
+                return left;
             }
         }
 
-        if let Some(value) = self
+        let inside = self
             .segments
             .iter()
-            .find_map(|segment| segment.interpolate(time))
-        {
-            return Ok(value);
+            .find_map(|segment| segment.interpolate(time));
+        if inside.is_some() {
+            return inside;
         }
 
         if let Some(first) = self.observations.first() {
             if time < first.0 {
-                return Ok(first.1);
+                return Some(first.1);
             }
         }
         if let Some(last) = self.observations.last() {
             if time >= last.0 {
-                return Ok(last.1);
+                return Some(last.1);
             }
         }
 
-        Err(CovariateError::MissingSegments)
+        None
     }
 
     /// Get the name of the covariate
@@ -1010,6 +1043,53 @@ mod tests {
             69.0,
             "Subject 2 weight at time 48 should be 69.0"
         );
+    }
+
+    /// The binary search used for many segments must return exactly what the
+    /// scan used for few segments returns, at knots, between them, outside
+    /// them, and with a left-continuity boundary set.
+    #[test]
+    fn segment_search_matches_scan() {
+        let times = [
+            -3.0,
+            -0.0,
+            0.1,
+            0.3,
+            1.0,
+            1.0 + f64::EPSILON,
+            2.5,
+            7.0,
+            7.1,
+            12.0,
+            24.0,
+            1e9,
+        ];
+        for fixed in [false, true] {
+            let mut covariate = Covariate::new("wt".into(), fixed);
+            for (index, &time) in times.iter().enumerate() {
+                covariate.add_observation(time, (index as f64 * 1.7).sin() * 70.0);
+            }
+            assert!(covariate.segments.len() > MAX_SCANNED_SEGMENTS);
+
+            let mut probes = vec![0.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY];
+            for time in times {
+                probes.extend([time, time.next_down(), time.next_up(), time + 0.05]);
+            }
+            for left in probes.iter().copied().map(Some).chain([None]) {
+                covariate.set_left_continuity_time(left);
+                for &time in &probes {
+                    assert_eq!(
+                        covariate.value_at(time).map(f64::to_bits),
+                        covariate.value_by_scan(time).map(f64::to_bits),
+                        "fixed = {fixed}, left = {left:?}, time = {time:?}"
+                    );
+                }
+            }
+            assert_eq!(
+                covariate.interpolate(-10.0).unwrap(),
+                covariate.observations[0].1
+            );
+        }
     }
 
     /// The storage is a sorted list, but it must keep looking like the
