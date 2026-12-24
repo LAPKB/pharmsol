@@ -1,4 +1,4 @@
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::{
     collections::{BTreeMap, HashMap},
     fmt,
@@ -7,6 +7,9 @@ use std::{
 use thiserror::Error;
 
 const NO_LEFT_CONTINUITY_TIME: u64 = u64::MAX;
+
+/// With more segments than this, a binary search beats scanning them.
+const MAX_SCANNED_SEGMENTS: usize = 8;
 
 /// Error type for covariate operations
 #[derive(Error, Debug, Clone, Serialize, Deserialize)]
@@ -338,40 +341,70 @@ impl Covariate {
     /// Interpolate between observations, carrying endpoint values outside their range.
     #[inline]
     pub fn interpolate(&self, time: f64) -> Result<f64, CovariateError> {
-        if self.segments.is_empty() {
-            return Err(CovariateError::MissingSegments);
-        }
+        self.value_at(time).ok_or(CovariateError::MissingSegments)
+    }
 
+    /// [`Self::interpolate`] without the error type: `CovariateError` is large
+    /// and needs dropping, which is measurable in a right-hand side.
+    pub(crate) fn value_at(&self, time: f64) -> Option<f64> {
+        // Finite segments are ordered and disjoint, so the first one ending
+        // after `time` is the only one that can contain it.
+        let ends_by_time = |segment: &CovariateSegment| segment.to.is_some_and(|end| end <= time);
+        let index = if self.segments.len() > MAX_SCANNED_SEGMENTS {
+            self.segments.partition_point(ends_by_time)
+        } else {
+            self.segments
+                .iter()
+                .position(|segment| !ends_by_time(segment))
+                .unwrap_or(usize::MAX)
+        };
+        if let Some(segment) = self.segments.get(index) {
+            if let Some(value) = segment.interpolate(time) {
+                if segment.from == time && index > 0 && self.left_continuity_time() == Some(time) {
+                    let left = self.segments[index - 1].interpolate_at_end(time);
+                    return left.or(Some(value));
+                }
+                return Some(value);
+            }
+        }
+        self.value_by_scan(time)
+    }
+
+    /// The reference rule, for times outside every segment and for observations
+    /// with NaN times, which have no order to search by.
+    #[cold]
+    #[inline(never)]
+    fn value_by_scan(&self, time: f64) -> Option<f64> {
         if self.left_continuity_time() == Some(time) {
-            if let Some(value) = self
+            let left = self
                 .segments
                 .iter()
-                .find_map(|segment| segment.interpolate_at_end(time))
-            {
-                return Ok(value);
+                .find_map(|segment| segment.interpolate_at_end(time));
+            if left.is_some() {
+                return left;
             }
         }
 
-        if let Some(value) = self
+        let inside = self
             .segments
             .iter()
-            .find_map(|segment| segment.interpolate(time))
-        {
-            return Ok(value);
+            .find_map(|segment| segment.interpolate(time));
+        if inside.is_some() {
+            return inside;
         }
 
         if let Some(first) = self.observations.first() {
             if time < first.0 {
-                return Ok(first.1);
+                return Some(first.1);
             }
         }
         if let Some(last) = self.observations.last() {
             if time >= last.0 {
-                return Ok(last.1);
+                return Some(last.1);
             }
         }
 
-        Err(CovariateError::MissingSegments)
+        None
     }
 
     /// Get the name of the covariate
@@ -423,13 +456,81 @@ impl fmt::Display for Covariate {
     }
 }
 
+/// Covariates sorted by name.
+///
+/// The right-hand side looks covariates up by name on every call. For the few
+/// covariates a subject has, scanning a slice (and comparing lengths first) is
+/// much cheaper than descending a `BTreeMap`. Iteration order, `Debug` output
+/// and the serialized form are those of a `BTreeMap<String, Covariate>`.
+#[derive(Clone, Default)]
+struct CovariateMap(Vec<(String, Covariate)>);
+
+impl CovariateMap {
+    #[inline]
+    fn get(&self, name: &str) -> Option<&Covariate> {
+        self.0
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, covariate)| covariate)
+    }
+
+    fn position(&self, name: &str) -> Result<usize, usize> {
+        self.0.binary_search_by(|(key, _)| key.as_str().cmp(name))
+    }
+
+    fn get_mut(&mut self, name: &str) -> Option<&mut Covariate> {
+        let index = self.position(name).ok()?;
+        Some(&mut self.0[index].1)
+    }
+
+    fn insert(&mut self, name: String, covariate: Covariate) {
+        match self.position(&name) {
+            Ok(index) => self.0[index].1 = covariate,
+            Err(index) => self.0.insert(index, (name, covariate)),
+        }
+    }
+
+    fn remove(&mut self, name: &str) -> Option<Covariate> {
+        let index = self.position(name).ok()?;
+        Some(self.0.remove(index).1)
+    }
+
+    fn iter(&self) -> impl Iterator<Item = (&String, &Covariate)> {
+        self.0.iter().map(|(name, covariate)| (name, covariate))
+    }
+
+    fn values(&self) -> impl Iterator<Item = &Covariate> {
+        self.0.iter().map(|(_, covariate)| covariate)
+    }
+}
+
+impl fmt::Debug for CovariateMap {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_map().entries(self.iter()).finish()
+    }
+}
+
+impl Serialize for CovariateMap {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_map(self.iter())
+    }
+}
+
+impl<'de> Deserialize<'de> for CovariateMap {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        // The map sorts the names and keeps the last of any duplicates.
+        let map = BTreeMap::<String, Covariate>::deserialize(deserializer)?;
+        Ok(Self(map.into_iter().collect()))
+    }
+}
+
 /// A collection of [Covariate]s
 ///
 /// This struct provides methods to manage multiple covariates and retrieve
 /// interpolated values for all covariates at specific time points.
 #[derive(Serialize, Clone, Debug, Deserialize)]
 pub struct Covariates {
-    covariates: BTreeMap<String, Covariate>,
+    covariates: CovariateMap,
 }
 
 impl Default for Covariates {
@@ -442,7 +543,7 @@ impl Covariates {
     /// Create a new empty collection of covariates
     pub fn new() -> Self {
         Covariates {
-            covariates: BTreeMap::new(),
+            covariates: CovariateMap::default(),
         }
     }
 
@@ -514,11 +615,11 @@ impl Covariates {
 
     /// Produce a content-based hash of all covariates.
     ///
-    /// The internal `BTreeMap` guarantees deterministic iteration order.
+    /// Covariates are kept sorted by name, so the iteration order is deterministic.
     pub fn hash(&self) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut hasher = ahash::AHasher::default();
-        for (name, covariate) in &self.covariates {
+        for (name, covariate) in self.covariates.iter() {
             name.hash(&mut hasher);
             covariate.fixed.hash(&mut hasher);
             for (time, value) in &covariate.observations {
@@ -537,6 +638,7 @@ impl Covariates {
     }
 
     /// Get access to a specific covariate by name
+    #[inline]
     pub fn get_covariate(&self, name: &str) -> Option<&Covariate> {
         self.covariates.get(name)
     }
@@ -604,7 +706,7 @@ impl Covariates {
     /// A HashMap mapping covariate names to their interpolated values at the specified time
     pub fn to_hashmap(&mut self, time: f64) -> Result<HashMap<String, f64>, CovariateError> {
         self.covariates
-            .iter_mut()
+            .iter()
             .map(|(name, covariate)| {
                 covariate
                     .interpolate(time)
@@ -941,6 +1043,92 @@ mod tests {
             69.0,
             "Subject 2 weight at time 48 should be 69.0"
         );
+    }
+
+    /// The binary search used for many segments must return exactly what the
+    /// scan used for few segments returns, at knots, between them, outside
+    /// them, and with a left-continuity boundary set.
+    #[test]
+    fn segment_search_matches_scan() {
+        let times = [
+            -3.0,
+            -0.0,
+            0.1,
+            0.3,
+            1.0,
+            1.0 + f64::EPSILON,
+            2.5,
+            7.0,
+            7.1,
+            12.0,
+            24.0,
+            1e9,
+        ];
+        for fixed in [false, true] {
+            let mut covariate = Covariate::new("wt".into(), fixed);
+            for (index, &time) in times.iter().enumerate() {
+                covariate.add_observation(time, (index as f64 * 1.7).sin() * 70.0);
+            }
+            assert!(covariate.segments.len() > MAX_SCANNED_SEGMENTS);
+
+            let mut probes = vec![0.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY];
+            for time in times {
+                probes.extend([time, time.next_down(), time.next_up(), time + 0.05]);
+            }
+            for left in probes.iter().copied().map(Some).chain([None]) {
+                covariate.set_left_continuity_time(left);
+                for &time in &probes {
+                    assert_eq!(
+                        covariate.value_at(time).map(f64::to_bits),
+                        covariate.value_by_scan(time).map(f64::to_bits),
+                        "fixed = {fixed}, left = {left:?}, time = {time:?}"
+                    );
+                }
+            }
+            assert_eq!(
+                covariate.interpolate(-10.0).unwrap(),
+                covariate.observations[0].1
+            );
+        }
+    }
+
+    /// The storage is a sorted list, but it must keep looking like the
+    /// `BTreeMap` it replaced: same order, serialized form and `Debug` output.
+    #[test]
+    fn covariates_storage_matches_btreemap() {
+        let mut covariates = Covariates::new();
+        let mut expected = BTreeMap::new();
+        for (name, value) in [("wt", 70.0), ("age", 35.0), ("crcl", 90.0), ("a", 1.0)] {
+            covariates.add_observation(name, 0.0, value);
+            let mut covariate = Covariate::new(name.to_string(), false);
+            covariate.add_observation(0.0, value);
+            expected.insert(name.to_string(), covariate);
+        }
+
+        assert_eq!(
+            format!("{:?}", covariates.covariates),
+            format!("{expected:?}")
+        );
+        let json = serde_json::to_string(&covariates).unwrap();
+        assert_eq!(
+            json,
+            format!(
+                "{{\"covariates\":{}}}",
+                serde_json::to_string(&expected).unwrap()
+            )
+        );
+        let restored: Covariates = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored.hash(), covariates.hash());
+
+        assert!(covariates.get_covariate("ag").is_none());
+        assert_eq!(covariates.remove_covariate("crcl").unwrap().name(), "crcl");
+        assert!(covariates.get_covariate("crcl").is_none());
+        assert!(covariates.get_covariate_mut("wt").is_some());
+
+        // Adding an existing name replaces the covariate.
+        covariates.add_covariate("wt".into(), Covariate::new("wt".into(), true));
+        assert!(covariates.get_covariate("wt").unwrap().fixed());
+        assert_eq!(covariates.covariates().len(), 3);
     }
 
     #[test]

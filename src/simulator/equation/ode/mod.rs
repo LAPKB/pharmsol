@@ -8,7 +8,9 @@ mod advance;
 mod closure;
 mod native;
 
-pub(crate) use advance::{advance_solver_to_event, validate_resolved_ode_schedule};
+pub(crate) use advance::{
+    advance_solver_to_event, validate_resolved_ode_schedule, Restart, StepEstimate,
+};
 pub use native::{NativeOde, NativeOdeWorkspace};
 
 use std::cell::{Cell, RefCell};
@@ -324,21 +326,28 @@ impl<M: OdeModel> ODE<M> {
             OdeSolver::Bdf => self.run_events(
                 &mut problem.bdf::<NalgebraLU<f64>>()?,
                 &run,
+                Restart::new(StepEstimate::AtRestarts),
                 scratch,
                 output,
             ),
-            OdeSolver::ExplicitRk(ExplicitRkTableau::Tsit45) => {
-                self.run_events(&mut problem.tsit45()?, &run, scratch, output)
-            }
+            OdeSolver::ExplicitRk(ExplicitRkTableau::Tsit45) => self.run_events(
+                &mut problem.tsit45()?,
+                &run,
+                Restart::new(StepEstimate::AtStart),
+                scratch,
+                output,
+            ),
             OdeSolver::Sdirk(SdirkTableau::TrBdf2) => self.run_events(
                 &mut problem.tr_bdf2::<NalgebraLU<f64>>()?,
                 &run,
+                Restart::default(),
                 scratch,
                 output,
             ),
             OdeSolver::Sdirk(SdirkTableau::Esdirk34) => self.run_events(
                 &mut problem.esdirk34::<NalgebraLU<f64>>()?,
                 &run,
+                Restart::default(),
                 scratch,
                 output,
             ),
@@ -352,6 +361,7 @@ impl<M: OdeModel> ODE<M> {
         &self,
         solver: &mut S,
         run: &OccasionRun<'_, M>,
+        mut restart: Restart,
         scratch: &mut Scratch,
         output: &mut SubjectPredictions,
     ) -> Result<(), PharmsolError>
@@ -360,12 +370,6 @@ impl<M: OdeModel> ODE<M> {
         S: OdeSolverMethod<'a, PMProblem<'a, F>>,
     {
         let mut integration_boundary_cursor = 0usize;
-        // Set when the previous event changed the state or the previous stop
-        // was a discontinuity boundary: the solver must be restarted before the
-        // first step of the next segment. Deferred until `set_stop_time`
-        // succeeds so a stop that is already reached does not trigger a
-        // restart for a zero-length segment.
-        let mut pending_reinit = false;
 
         for (index, step) in run.steps.iter().enumerate() {
             match *step {
@@ -383,7 +387,7 @@ impl<M: OdeModel> ODE<M> {
                         input,
                         amount,
                     )?;
-                    pending_reinit = true;
+                    restart.pending = true;
                 }
                 // Infusions enter through the rates the RHS receives.
                 Step::Infusion(_) => {}
@@ -418,7 +422,7 @@ impl<M: OdeModel> ODE<M> {
                     solver,
                     next.time(),
                     &mut integration_boundary_cursor,
-                    &mut pending_reinit,
+                    &mut restart,
                     &mut scratch.dy,
                     self.rtol,
                     self.atol,

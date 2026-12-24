@@ -523,9 +523,9 @@ fn michaelis_menten_depletion_agrees_across_solvers() {
 
 #[test]
 fn impossibly_stiff_problem_returns_descriptive_error() {
-    // ke = 1e12 needs accuracy steps below diffsol's minimum step size; no
+    // ke = 1e18 needs accuracy steps below diffsol's minimum step size; no
     // number of restarts can integrate the transient.
-    let ke = 1e12;
+    let ke = 1e18;
     let subject = Subject::builder("impossibly_stiff")
         .infusion(0.0, ke * 24.0, "iv", 24.0)
         .missing_observation(48.0, "cp")
@@ -545,7 +545,7 @@ fn impossibly_stiff_problem_returns_descriptive_error() {
     assert!(
         actionable_failure
             && message.contains("subject `impossibly_stiff`")
-            && message.contains("ke=1000000000000.0"),
+            && message.contains("ke=1e18"),
         "error should identify the numerical failure and failing trajectory: {message}"
     );
 }

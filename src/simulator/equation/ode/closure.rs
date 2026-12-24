@@ -1,7 +1,7 @@
 use crate::simulator::equation::model::InfusionDose;
 use crate::{Covariates, PharmsolError};
 use diffsol::{
-    ConstantOp, LinearOp, MatrixCommon, NalgebraContext, NalgebraMat, NonLinearOp,
+    ConstantOp, LinearOp, Matrix, MatrixCommon, NalgebraContext, NalgebraMat, NonLinearOp,
     NonLinearOpJacobian, OdeEquations, OdeEquationsRef, Op, UnitCallable, Vector,
 };
 use std::{
@@ -22,6 +22,7 @@ type T = <M as MatrixCommon>::T;
 /// rates. Passing `active_rateiv` lets a directional derivative reuse exactly
 /// the same rates for its base and perturbed states.
 #[allow(clippy::too_many_arguments)]
+#[inline]
 fn evaluate_rhs<F>(
     func: &F,
     p_as_v: &V,
@@ -257,14 +258,19 @@ impl IntegrationSchedule {
             .sum()
     }
 
+    /// Write the infusion rates active at `time` into `rateiv`.
+    ///
+    /// `rateiv` must be a buffer that only this method writes to: inputs
+    /// without an infusion track are never touched, so they stay zero.
+    #[inline]
     fn fill_rate_vector(&self, time: f64, rateiv: &mut V) {
+        if self.tracks.is_empty() {
+            return;
+        }
         let left_continuity_time = self.left_continuity_time.get();
-        rateiv.fill(0.0);
+        let rateiv = rateiv.batch_as_mut_slice(0);
         for track in &self.tracks {
-            let rate = track.rate_at(time, left_continuity_time);
-            if rate != 0.0 {
-                rateiv[track.input] = rate;
-            }
+            rateiv[track.input] = track.rate_at(time, left_continuity_time);
         }
     }
 }
@@ -572,6 +578,78 @@ where
             y.set_index(index, difference * output_scale);
         }
     }
+
+    /// Assemble the Jacobian column by column, evaluating the base RHS once.
+    ///
+    /// The default implementation calls [`Self::jac_mul_inplace`] for every
+    /// unit vector, and each call evaluates `f(x, t)` again. This produces the
+    /// same bits as that loop from `n + 1` RHS evaluations instead of `2 n`.
+    fn jacobian_inplace(&self, x: &Self::V, t: Self::T, y: &mut Self::M) {
+        let n = self.nstates;
+        if n == 0 {
+            return;
+        }
+        let state = x;
+        let x = state.batch_as_slice(0);
+        let mut x_scale: f64 = 1.0;
+        let mut finite_inputs = true;
+        for xi in x {
+            finite_inputs &= xi.is_finite();
+            x_scale = x_scale.max(xi.abs());
+        }
+        let jacobian = y.inner_mut().as_mut_slice();
+        if !finite_inputs {
+            jacobian.fill(f64::NAN);
+            return;
+        }
+
+        let delta = f64::EPSILON.sqrt() * x_scale;
+        let mut rateiv = self.rateiv_buffer.borrow_mut();
+        let absolute_time = self.time_origin.get() + t;
+        self.integration_schedule
+            .fill_rate_vector(absolute_time, &mut rateiv);
+        let mut x_perturbed = self.jvp_x_buffer.borrow_mut();
+        let mut base = self.jvp_base_buffer.borrow_mut();
+        let mut perturbed = self.jvp_perturbed_buffer.borrow_mut();
+        let evaluate = |x: &V, dx: &mut V| {
+            (self.func)(
+                x,
+                self.p_as_v,
+                absolute_time,
+                dx,
+                self.zero_bolus,
+                &rateiv,
+                self.covariates,
+            )
+        };
+        evaluate(state, &mut base);
+
+        for (index, column) in jacobian.chunks_exact_mut(n).enumerate() {
+            let forward = x[index] + delta;
+            // Use the opposite one-sided perturbation at the edge of f64.
+            let (candidate, zero, signed_delta) = if forward.is_finite() {
+                (forward, 0.0, delta)
+            } else {
+                (x[index] - delta, -0.0, -delta)
+            };
+            // Adding the signed zero reproduces how `jac_mul_inplace` treats the
+            // unperturbed components (`-0.0 + 0.0` is `0.0`).
+            for (perturbed, xi) in x_perturbed.batch_as_mut_slice(0).iter_mut().zip(x) {
+                *perturbed = xi + zero;
+            }
+            x_perturbed.batch_as_mut_slice(0)[index] = candidate;
+            evaluate(&x_perturbed, &mut perturbed);
+
+            let output_scale = 1.0 / signed_delta;
+            for ((entry, perturbed), base) in column
+                .iter_mut()
+                .zip(perturbed.batch_as_slice(0))
+                .zip(base.batch_as_slice(0))
+            {
+                *entry = (perturbed - base) * output_scale;
+            }
+        }
+    }
 }
 
 impl LinearOp for PmMass {
@@ -826,7 +904,7 @@ where
 mod tests {
     use super::*;
     use crate::Covariate;
-    use diffsol::{NonLinearOpJacobian, OdeEquations, Vector};
+    use diffsol::{DenseMatrix, NonLinearOpJacobian, OdeEquations, Vector};
     use std::cell::Cell;
 
     #[test]
@@ -960,6 +1038,64 @@ mod tests {
         rhs.jac_mul_inplace(&x, 0.0, &v, &mut jvp);
 
         assert!((jvp.get_index(0) - 12.0).abs() < 1e-6, "Jv = {jvp:?}");
+    }
+
+    #[test]
+    fn pm_rhs_jacobian_matches_column_loop_bits_with_one_base_evaluation() {
+        let callback_count = Cell::new(0);
+        let infusions = [InfusionDose {
+            time: 10.0,
+            duration: 1.0,
+            amount: 3.0,
+            input: 0,
+        }];
+        let problem = PMProblem::with_params_v(
+            |x, _p, t, dx, _bolus, rateiv, _cov| {
+                callback_count.set(callback_count.get() + 1);
+                dx[0] = (rateiv[0] + t) * x[0].sin() * x[2];
+                dx[1] = x[1] / x[0] + (1.0f64).copysign(x[2]);
+                dx[2] = x[0] * x[1] - x[2].sqrt();
+            },
+            3,
+            1,
+            V::zeros(0, NalgebraContext::new()),
+            &Covariates::default(),
+            &infusions,
+            V::zeros(3, NalgebraContext::new()),
+            10.0,
+        )
+        .expect("jacobian problem should build");
+        let rhs = problem.rhs();
+
+        for x in [
+            [1.5, -2.25, 1e4],
+            [0.0, 1.0, -0.0],
+            [f64::MAX, 1.0, -0.0],
+            [-1e-300, 1.0, 2.0],
+            [1.0, f64::NAN, 2.0],
+            [1.0, 1.0, f64::INFINITY],
+        ] {
+            let finite = x.iter().all(|value| value.is_finite());
+            let x = V::from_vec(x.to_vec(), NalgebraContext::new());
+            let mut expected = M::zeros(3, 3, NalgebraContext::new());
+            rhs._default_jacobian_inplace(&x, 0.5, &mut expected);
+
+            callback_count.set(0);
+            let mut actual = M::zeros(3, 3, NalgebraContext::new());
+            rhs.jacobian_inplace(&x, 0.5, &mut actual);
+            assert_eq!(callback_count.get(), if finite { 4 } else { 0 });
+
+            for i in 0..3 {
+                for j in 0..3 {
+                    let (actual, expected) = (actual.get_index(i, j), expected.get_index(i, j));
+                    assert!(
+                        actual.to_bits() == expected.to_bits()
+                            || (actual.is_nan() && expected.is_nan()),
+                        "J[{i},{j}] at {x:?}: {actual:?} != {expected:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

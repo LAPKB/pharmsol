@@ -178,6 +178,118 @@ where
     solver.state_mut().dy.copy_from(dy_scratch);
 }
 
+/// When [`estimate_first_step`] replaces the solver's step size.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(crate) enum StepEstimate {
+    /// Keep the configured `h0` and the carried step (SDIRK, tests).
+    #[default]
+    Never,
+    /// Only for the first segment (TSIT45): a restart keeps the method's
+    /// order, and the carried step is a better guess than an estimate.
+    AtStart,
+    /// For the first segment and after every restart (BDF). A restart drops
+    /// BDF to first order, for which the step carried from a higher order is
+    /// far too long: diffsol would halve it, refactorizing each time, until
+    /// the error test passes.
+    AtRestarts,
+}
+
+/// How the solver enters the next segment.
+#[derive(Default)]
+pub(crate) struct Restart {
+    /// The previous event changed the state, or the previous stop was a
+    /// discontinuity: restart the solver before the first step. Deferred until
+    /// `set_stop_time` succeeds, so a stop that is already reached does not
+    /// trigger a restart for a zero-length segment.
+    pub(crate) pending: bool,
+    started: bool,
+    estimate: StepEstimate,
+}
+
+impl Restart {
+    pub(crate) fn new(estimate: StepEstimate) -> Self {
+        Self {
+            pending: false,
+            started: false,
+            estimate,
+        }
+    }
+
+    /// Order to estimate the next segment's first step for, if it needs one.
+    fn estimate_order(&self, solver_order: usize) -> Option<usize> {
+        match self.estimate {
+            StepEstimate::AtStart if !self.started => Some(solver_order),
+            StepEstimate::AtRestarts if !self.started || self.pending => Some(1),
+            _ => None,
+        }
+    }
+}
+
+/// Local error, in units of the tolerance, aimed for by the first step.
+const FIRST_STEP_ERROR: f64 = 0.5;
+/// Error constant of diffsol's first-order BDF: the local error of a step is
+/// `0.315 h^2 |y''|`.
+const FIRST_ORDER_ERROR_CONSTANT: f64 = 0.315;
+/// Size of the finite-difference probe for `y''`, relative to the state.
+const PROBE_FRACTION: f64 = 1e-3;
+/// Longest first step an estimate may set, as a fraction of the segment: the
+/// curvature at its start says nothing about a change far into it.
+const MAX_FIRST_STEP_FRACTION: f64 = 0.1;
+
+/// Estimate the first step after a start or restart from the curvature of the
+/// solution, `y'' ~= (f(y + d f, t + d) - f(y, t)) / d` (Hairer, Norsett and
+/// Wanner, Solving Ordinary Differential Equations I, II.4), for one RHS call.
+///
+/// Returns `None` when the state is at rest or the estimate is not finite; the
+/// solver then keeps its current step. Error control still checks the step.
+fn estimate_first_step<'a, F, S>(
+    solver: &S,
+    order: usize,
+    gap: f64,
+    rtol: f64,
+    atol: f64,
+    probe_dy: &mut V,
+) -> Option<f64>
+where
+    F: Fn(&V, &V, f64, &mut V, &V, &V, &Covariates) + 'a,
+    S: OdeSolverMethod<'a, PMProblem<'a, F>>,
+{
+    let state = solver.state();
+    let y = state.y.batch_as_slice(0);
+    let dy = state.dy.batch_as_slice(0);
+    // The weighted RMS norm of the solver's error test.
+    let norm = |value: &dyn Fn(usize) -> f64| {
+        let sum: f64 = (0..y.len())
+            .map(|i| (value(i) / (rtol * y[i].abs() + atol)).powi(2))
+            .sum();
+        (sum / y.len() as f64).sqrt()
+    };
+
+    let slope = norm(&|i| dy[i]);
+    let probe = (PROBE_FRACTION * norm(&|i| y[i]).max(1.0) / slope).min(0.5 * gap);
+    if !(slope.is_finite() && probe > 0.0) {
+        return None;
+    }
+    let mut probe_y = state.y.clone();
+    probe_y.axpy(probe, state.dy, 1.0);
+    solver
+        .problem()
+        .eqn
+        .refresh_state_derivative(state.t + probe, &probe_y, probe_dy);
+    let probe_dy = probe_dy.batch_as_slice(0);
+    let curvature = norm(&|i| probe_dy[i] - dy[i]) / probe;
+
+    let step = if order == 1 {
+        (FIRST_STEP_ERROR / (FIRST_ORDER_ERROR_CONSTANT * curvature)).sqrt()
+    } else {
+        (FIRST_STEP_ERROR / slope.max(curvature)).powf(1.0 / (order as f64 + 1.0))
+    };
+    let longest = state.h.abs().max(MAX_FIRST_STEP_FRACTION * gap).min(gap);
+    // Long enough to advance the clock.
+    let shortest = MINIMUM_TIMESTEP_HEADROOM * f64::EPSILON * state.t.abs().max(1.0);
+    (step.is_finite() && step > 0.0).then(|| step.max(shortest).min(longest))
+}
+
 /// Keep an exact-stop alignment step from poisoning the next segment. This
 /// changes only the next-step proposal after the current segment succeeded;
 /// the accepted state and time remain unchanged.
@@ -681,7 +793,7 @@ pub(crate) fn advance_solver_to_event<'a, F, S, H>(
     solver: &mut S,
     next_event_time: f64,
     integration_boundary_cursor: &mut usize,
-    pending_reinit: &mut bool,
+    restart: &mut Restart,
     dy_scratch: &mut V,
     rtol: f64,
     atol: f64,
@@ -824,10 +936,25 @@ where
                     };
                 match set_stop_result {
                     Ok(()) => {
-                        if *pending_reinit {
+                        let estimate_order = restart.estimate_order(solver.order());
+                        restart.started = true;
+                        if restart.pending {
                             reinitialize_at_boundary(solver, dy_scratch);
                             after_step()?;
-                            *pending_reinit = false;
+                            restart.pending = false;
+                        }
+                        if let Some(order) = estimate_order {
+                            // Surface a model error parked before the probe,
+                            // so that only the probe's own is dropped below.
+                            after_step()?;
+                            let gap = stop_time - solver.state().t;
+                            let step =
+                                estimate_first_step(solver, order, gap, rtol, atol, dy_scratch);
+                            // The probe is not part of the solution: a model
+                            // error it raises keeps the current step size.
+                            if let (Ok(()), Some(step)) = (after_step(), step) {
+                                *solver.state_mut().h = step;
+                            }
                         }
                         integrate_to_stop(
                             solver,
@@ -835,7 +962,7 @@ where
                             absolute_stop_time,
                             segment_start_time,
                             is_discontinuity_boundary,
-                            pending_reinit,
+                            restart,
                             !rebased,
                             dy_scratch,
                             rtol,
@@ -862,7 +989,7 @@ where
                         }
                         if absolute_state_time == absolute_stop_time {
                             if is_discontinuity_boundary {
-                                *pending_reinit = true;
+                                restart.pending = true;
                             }
                             return Ok(());
                         }
@@ -887,7 +1014,7 @@ where
                             dy_scratch,
                         )?;
                         after_step()?;
-                        *pending_reinit = false;
+                        restart.pending = false;
                         rebased = true;
                     }
                     Err(err) => {
@@ -929,7 +1056,7 @@ fn integrate_to_stop<'a, F, S, H>(
     absolute_stop_time: f64,
     segment_start_time: f64,
     is_discontinuity_boundary: bool,
-    pending_reinit: &mut bool,
+    restart: &mut Restart,
     allow_close_rebase: bool,
     dy_scratch: &mut V,
     rtol: f64,
@@ -966,10 +1093,10 @@ where
                 match reached {
                     ReachedStop::Exact | ReachedStop::Interpolated => {
                         if matches!(reached, ReachedStop::Interpolated) {
-                            *pending_reinit = true;
+                            restart.pending = true;
                         }
                         if is_discontinuity_boundary {
-                            *pending_reinit = true;
+                            restart.pending = true;
                         }
                         return Ok(());
                     }
@@ -1019,7 +1146,7 @@ where
                                     absolute_stop_time,
                                     segment_start_time,
                                     is_discontinuity_boundary,
-                                    pending_reinit,
+                                    restart,
                                     false,
                                     dy_scratch,
                                     rtol,
@@ -1089,7 +1216,7 @@ where
                             absolute_stop_time,
                         ));
                     }
-                    *pending_reinit = true;
+                    restart.pending = true;
                     return Ok(());
                 }
                 if absolute_state_time < absolute_stop_time {
@@ -1107,7 +1234,7 @@ where
                     ));
                 }
                 if is_discontinuity_boundary {
-                    *pending_reinit = true;
+                    restart.pending = true;
                 }
                 return Ok(());
             }
@@ -1287,7 +1414,7 @@ mod tests {
         problem.ode_options.max_number_timesteps = 2;
         let mut solver = problem.tsit45().expect("test TSIT45 solver should build");
         let mut integration_boundary_cursor = 0;
-        let mut pending_reinit = false;
+        let mut restart = Restart::default();
         let mut dy_scratch = V::zeros(1, NalgebraContext::new());
         let first_target = 1.0e-4_f64.next_down();
 
@@ -1295,7 +1422,7 @@ mod tests {
             &mut solver,
             first_target,
             &mut integration_boundary_cursor,
-            &mut pending_reinit,
+            &mut restart,
             &mut dy_scratch,
             1e-4,
             1e-4,
@@ -1310,7 +1437,7 @@ mod tests {
             &mut solver,
             next_target,
             &mut integration_boundary_cursor,
-            &mut pending_reinit,
+            &mut restart,
             &mut dy_scratch,
             1e-4,
             1e-4,
@@ -1325,7 +1452,7 @@ mod tests {
             &mut solver,
             third_target,
             &mut integration_boundary_cursor,
-            &mut pending_reinit,
+            &mut restart,
             &mut dy_scratch,
             1e-4,
             1e-4,
@@ -1344,14 +1471,14 @@ mod tests {
         let final_target = 1.0e-4_f64.next_down();
         let mut solver = problem.tsit45().expect("test TSIT45 solver should build");
         let mut integration_boundary_cursor = 0;
-        let mut pending_reinit = false;
+        let mut restart = Restart::default();
         let mut dy_scratch = V::zeros(1, NalgebraContext::new());
 
         advance_solver_to_event(
             &mut solver,
             final_target,
             &mut integration_boundary_cursor,
-            &mut pending_reinit,
+            &mut restart,
             &mut dy_scratch,
             1e-4,
             1e-4,
@@ -1369,14 +1496,14 @@ mod tests {
             .expect("test BDF solver should build");
         *solver.state_mut().h = -1.0;
         let mut integration_boundary_cursor = 0;
-        let mut pending_reinit = false;
+        let mut restart = Restart::default();
         let mut dy_scratch = V::zeros(1, NalgebraContext::new());
 
         let error = advance_solver_to_event(
             &mut solver,
             1.0,
             &mut integration_boundary_cursor,
-            &mut pending_reinit,
+            &mut restart,
             &mut dy_scratch,
             1e-4,
             1e-4,
@@ -1392,14 +1519,14 @@ mod tests {
         problem.ode_options.max_number_timesteps = 0;
         let mut solver = problem.tsit45().expect("test TSIT45 solver should build");
         let mut integration_boundary_cursor = 0;
-        let mut pending_reinit = false;
+        let mut restart = Restart::default();
         let mut dy_scratch = V::zeros(1, NalgebraContext::new());
 
         let error = advance_solver_to_event(
             &mut solver,
             1.0,
             &mut integration_boundary_cursor,
-            &mut pending_reinit,
+            &mut restart,
             &mut dy_scratch,
             1e-4,
             1e-4,
@@ -1474,13 +1601,13 @@ mod tests {
             .bdf::<diffsol::NalgebraLU<f64>>()
             .expect("test BDF solver should build");
         let mut integration_boundary_cursor = 0;
-        let mut pending_reinit = false;
+        let mut restart = Restart::default();
         let mut dy_scratch = V::zeros(1, NalgebraContext::new());
         let error = advance_solver_to_event(
             &mut solver,
             -1.0,
             &mut integration_boundary_cursor,
-            &mut pending_reinit,
+            &mut restart,
             &mut dy_scratch,
             1e-4,
             1e-4,
@@ -1496,7 +1623,7 @@ mod tests {
             &mut solver,
             0.0,
             &mut integration_boundary_cursor,
-            &mut pending_reinit,
+            &mut restart,
             &mut dy_scratch,
             1e-4,
             1e-4,
@@ -1537,13 +1664,13 @@ mod tests {
             .bdf::<diffsol::NalgebraLU<f64>>()
             .expect("test BDF solver should build");
         let mut integration_boundary_cursor = 0;
-        let mut pending_reinit = false;
+        let mut restart = Restart::default();
         let mut dy_scratch = V::zeros(1, NalgebraContext::new());
         advance_solver_to_event(
             &mut solver,
             0.35,
             &mut integration_boundary_cursor,
-            &mut pending_reinit,
+            &mut restart,
             &mut dy_scratch,
             1e-4,
             1e-4,
@@ -1690,14 +1817,14 @@ mod tests {
             .bdf::<diffsol::NalgebraLU<f64>>()
             .expect("test BDF solver should build");
         let mut integration_boundary_cursor = 0;
-        let mut pending_reinit = false;
+        let mut restart = Restart::default();
         let mut dy_scratch = V::zeros(1, NalgebraContext::new());
         let large_time = 1.0e6_f64;
         advance_solver_to_event(
             &mut solver,
             large_time,
             &mut integration_boundary_cursor,
-            &mut pending_reinit,
+            &mut restart,
             &mut dy_scratch,
             1e-4,
             1e-4,
@@ -1710,7 +1837,7 @@ mod tests {
             &mut solver,
             close_target,
             &mut integration_boundary_cursor,
-            &mut pending_reinit,
+            &mut restart,
             &mut dy_scratch,
             1e-4,
             1e-4,

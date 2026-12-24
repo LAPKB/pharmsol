@@ -159,6 +159,7 @@ impl Model for NativeOde {
 }
 
 impl OdeModel for NativeOde {
+    #[inline]
     fn rhs(
         &self,
         ws: &mut NativeOdeWorkspace,
