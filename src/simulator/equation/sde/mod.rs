@@ -1,9 +1,9 @@
 //! Stochastic models simulated with particles.
 //!
 //! [`SDE`] pairs an [`SdeModel`] with a particle count, a random seed and a
-//! likelihood cache. Between events every particle is advanced with adaptive
-//! Euler-Maruyama steps. At each observation the particles are weighted by
-//! the observation's likelihood and resampled (a bootstrap particle filter).
+//! cache for caller-defined summaries. Between events every particle
+//! advances with adaptive Euler-Maruyama steps. At each observation a
+//! visitor may provide weights for systematic resampling.
 //!
 //! Simulation is deterministic: the random streams depend only on the seed,
 //! the subject and the event being simulated, never on the parameters. Two
@@ -26,10 +26,12 @@ use em::EmScratch;
 use super::model::{
     fill_active_rates, prepare_occasion, with_subject_context, InfusionDose, Model, Step,
 };
-use super::{parameters_hash, Cache, Equation, Predictions, ValidatedModelMetadata};
-use crate::data::error_model::AssayErrorModels;
+use super::{
+    salted_parameters_hash, Cache, Equation, ParticleAction, PredictionVisitor, Predictions,
+    ValidatedModelMetadata,
+};
 use crate::prelude::simulator::Prediction;
-use crate::simulator::cache::{SdeLikelihoodCache, DEFAULT_CACHE_SIZE};
+use crate::simulator::cache::{ParticleSummaryCache, DEFAULT_CACHE_SIZE};
 use crate::simulator::V;
 use crate::{Covariates, Occasion, PharmsolError, Subject};
 
@@ -63,7 +65,7 @@ pub trait SdeModel: Model {
     ) -> Result<(), PharmsolError>;
 }
 
-/// An [`SdeModel`] simulated with particles, with a likelihood cache.
+/// An [`SdeModel`] simulated with particles, with a cache for visitor summaries.
 ///
 /// Caching is on by default; see [`Cache`]. Clones share the cache.
 #[derive(Clone, Debug)]
@@ -71,7 +73,7 @@ pub struct SDE<M = NativeSde> {
     model: M,
     nparticles: usize,
     seed: u64,
-    cache: Option<SdeLikelihoodCache>,
+    cache: Option<ParticleSummaryCache>,
 }
 
 impl<M: SdeModel> SDE<M> {
@@ -82,7 +84,7 @@ impl<M: SdeModel> SDE<M> {
             model,
             nparticles,
             seed: 0,
-            cache: Some(SdeLikelihoodCache::new(DEFAULT_CACHE_SIZE)),
+            cache: Some(ParticleSummaryCache::new(DEFAULT_CACHE_SIZE)),
         }
     }
 
@@ -145,7 +147,7 @@ impl<M: SdeModel> SDE<M> {
         &self,
         subject: &Subject,
         parameters: &[f64],
-        mode: Mode,
+        mut mode: Mode,
     ) -> Result<ParticleRun, PharmsolError> {
         let in_context = |error| with_subject_context(&self.model, error, subject.id(), parameters);
         if self.nparticles == 0 {
@@ -160,13 +162,13 @@ impl<M: SdeModel> SDE<M> {
         let p = V::from_vec(parameters.to_vec(), NalgebraContext::new());
         let mut run = ParticleRun {
             predictions: Vec::new(),
-            log_likelihood: 0.0,
             streams: RandomStreams::new(self.seed, subject.hash()),
+            finished: false,
         };
         for occasion in subject.occasions() {
-            self.simulate_occasion(occasion, &p, mode, &mut run)
+            self.simulate_occasion(occasion, &p, &mut mode, &mut run)
                 .map_err(in_context)?;
-            if mode.stops_at_zero_likelihood() && run.log_likelihood == f64::NEG_INFINITY {
+            if run.finished {
                 break;
             }
         }
@@ -177,7 +179,7 @@ impl<M: SdeModel> SDE<M> {
         &self,
         occasion: &Occasion,
         p: &V,
-        mode: Mode,
+        mode: &mut Mode<'_>,
         run: &mut ParticleRun,
     ) -> Result<(), PharmsolError> {
         let covariates = occasion.covariates();
@@ -223,31 +225,13 @@ impl<M: SdeModel> SDE<M> {
                         );
                     }
 
-                    // Observations of outputs marked `AssayErrorModel::None`
-                    // leave the likelihood and the particles as they are. An
-                    // output with no entry goes on to the filter, which
-                    // reports it.
-                    let error_models = mode.error_models().filter(|error_models| {
-                        run.log_likelihood > f64::NEG_INFINITY
-                            && !matches!(
-                                error_models.scoring_model(observation.outeq().as_str()),
-                                Ok(None)
-                            )
-                    });
-                    if let Some(error_models) = error_models {
-                        let column = &run.predictions[first..];
-                        match filter(column, error_models, &mut run.streams.next())? {
-                            Some((log_mean, indices)) => {
-                                run.log_likelihood += log_mean;
-                                particles = indices.iter().map(|&i| particles[i].clone()).collect();
-                            }
-                            None => run.log_likelihood = f64::NEG_INFINITY,
-                        }
+                    if let Some(indices) = mode.observe(run, first)? {
+                        particles = indices.iter().map(|&i| particles[i].clone()).collect();
                     }
-                    if !mode.keeps_predictions() {
+                    if matches!(mode, Mode::Visit { retain: false, .. }) {
                         run.predictions.truncate(first);
                     }
-                    if mode.stops_at_zero_likelihood() && run.log_likelihood == f64::NEG_INFINITY {
+                    if run.finished {
                         return Ok(());
                     }
                 }
@@ -316,58 +300,63 @@ impl<M: SdeModel> SDE<M> {
         )
     }
 
-    /// Cached particle-filter log-likelihood.
-    fn cached_log_likelihood(
+    fn run_visitor<T: PredictionVisitor>(
         &self,
         subject: &Subject,
         parameters: &[f64],
-        error_models: &AssayErrorModels,
-    ) -> Result<f64, PharmsolError> {
-        let simulate = || {
-            self.run_particles(subject, parameters, Mode::Score(error_models))
-                .map(|run| run.log_likelihood)
-        };
-        match &self.cache {
-            Some(cache) => {
-                let key = (
-                    mix(mix(subject.hash(), self.seed), self.nparticles as u64),
-                    parameters_hash(parameters),
-                    error_models.hash(),
-                );
-                cache.get_or_try_insert(key, simulate)
+        visitor: &mut T,
+        retain: bool,
+    ) -> Result<ParticleRun, T::Error> {
+        // Stop before advancing or drawing again if the callback failed.
+        let mut outcome = Ok(());
+        let mut visit = |column: &[Prediction]| match visitor.particles(column) {
+            Ok(action) => action,
+            Err(error) => {
+                outcome = Err(error);
+                ParticleAction::Stop
             }
-            None => simulate(),
-        }
+        };
+        let run = self.run_particles(
+            subject,
+            parameters,
+            Mode::Visit {
+                visit: &mut visit,
+                retain,
+            },
+        )?;
+        outcome.map(|()| run)
     }
 }
 
-/// What a particle run computes.
-#[derive(Clone, Copy)]
 enum Mode<'a> {
-    /// Particles evolve independently; no likelihood.
     Predict,
-    /// Run the particle filter (resample at every observation) for the
-    /// likelihood only. Stops at the first observation no particle explains.
-    Score(&'a AssayErrorModels),
-    /// Run the particle filter and keep every prediction, through the whole
-    /// subject.
-    ScoreAndPredict(&'a AssayErrorModels),
+    Visit {
+        visit: &'a mut dyn FnMut(&[Prediction]) -> ParticleAction,
+        retain: bool,
+    },
 }
 
-impl<'a> Mode<'a> {
-    fn error_models(self) -> Option<&'a AssayErrorModels> {
-        match self {
-            Mode::Predict => None,
-            Mode::Score(error_models) | Mode::ScoreAndPredict(error_models) => Some(error_models),
+impl Mode<'_> {
+    fn observe(
+        &mut self,
+        run: &mut ParticleRun,
+        first: usize,
+    ) -> Result<Option<Vec<usize>>, PharmsolError> {
+        let Self::Visit { visit, .. } = self else {
+            return Ok(None);
+        };
+        let column = &run.predictions[first..];
+        match visit(column) {
+            ParticleAction::Skip => Ok(None),
+            ParticleAction::Stop => {
+                run.finished = true;
+                Ok(None)
+            }
+            ParticleAction::Resample(mut weights) => {
+                normalize(&mut weights, column.len())?;
+                Ok(Some(systematic_resample(&weights, &mut run.streams.next())))
+            }
         }
-    }
-
-    fn keeps_predictions(self) -> bool {
-        !matches!(self, Mode::Score(_))
-    }
-
-    fn stops_at_zero_likelihood(self) -> bool {
-        matches!(self, Mode::Score(_))
     }
 }
 
@@ -391,10 +380,10 @@ impl<W> ParticleScratch<W> {
 /// The outcome of simulating one subject.
 struct ParticleRun {
     /// Predictions in observation order, `nparticles` per observation
-    /// (empty in [`Mode::Score`]).
+    /// Empty after a visit that does not retain predictions.
     predictions: Vec<Prediction>,
-    log_likelihood: f64,
     streams: RandomStreams,
+    finished: bool,
 }
 
 impl ParticleRun {
@@ -410,39 +399,19 @@ impl ParticleRun {
     }
 }
 
-/// Weight one observation's particles and resample them.
-///
-/// Returns the log of the mean particle likelihood and the indices of the
-/// resampled particles, or `None` when every particle has zero likelihood.
-fn filter(
-    predictions: &[Prediction],
-    error_models: &AssayErrorModels,
-    rng: &mut StdRng,
-) -> Result<Option<(f64, Vec<usize>)>, PharmsolError> {
-    let mut weights = Vec::with_capacity(predictions.len());
-    let mut max_log_weight = f64::NEG_INFINITY;
-    for prediction in predictions {
-        // A particle the observation cannot have come from (including one
-        // whose state diverged to NaN) gets zero weight.
-        let log_weight = match prediction.log_likelihood(error_models) {
-            Ok(log_likelihood) => log_likelihood,
-            Err(PharmsolError::NonFiniteLikelihood(_)) => f64::NEG_INFINITY,
-            Err(error) => return Err(error),
-        };
-        max_log_weight = max_log_weight.max(log_weight);
-        weights.push(log_weight);
+fn normalize(weights: &mut [f64], expected: usize) -> Result<(), PharmsolError> {
+    let sum: f64 = weights.iter().sum();
+    if weights.len() != expected
+        || !sum.is_finite()
+        || sum <= 0.0
+        || weights.iter().any(|&w| w < 0.0)
+    {
+        return Err(PharmsolError::OtherError(
+            "expected one nonnegative weight per particle and a positive finite sum".into(),
+        ));
     }
-    if !max_log_weight.is_finite() {
-        return Ok(None);
-    }
-    // Shift before exponentiating to keep normalization in range.
-    weights
-        .iter_mut()
-        .for_each(|weight| *weight = (*weight - max_log_weight).exp());
-    let total: f64 = weights.iter().sum();
-    let log_mean = max_log_weight + (total / weights.len() as f64).ln();
-    weights.iter_mut().for_each(|weight| *weight /= total);
-    Ok(Some((log_mean, systematic_resample(&weights, rng))))
+    weights.iter_mut().for_each(|w| *w /= sum);
+    Ok(())
 }
 
 /// Systematic resampling: indices drawn from `weights` (summing to one) with
@@ -512,28 +481,16 @@ impl Predictions for Array2<Prediction> {
         }
         result
     }
-
-    /// Log-likelihood of the mean prediction across particles.
-    ///
-    /// This scores the particle cloud as if it were deterministic. For the
-    /// particle-filter estimate, use [`Equation::log_likelihood`].
-    fn log_likelihood(&self, error_models: &AssayErrorModels) -> Result<f64, PharmsolError> {
-        self.get_predictions()
-            .iter()
-            .filter(|prediction| prediction.observation().is_some())
-            .map(|prediction| prediction.log_likelihood(error_models))
-            .sum()
-    }
 }
 
 impl<M: SdeModel> Cache for SDE<M> {
     fn with_cache_capacity(mut self, size: usize) -> Self {
-        self.cache = Some(SdeLikelihoodCache::new(size));
+        self.cache = Some(ParticleSummaryCache::new(size));
         self
     }
 
     fn enable_cache(mut self) -> Self {
-        self.cache = Some(SdeLikelihoodCache::new(DEFAULT_CACHE_SIZE));
+        self.cache = Some(ParticleSummaryCache::new(DEFAULT_CACHE_SIZE));
         self
     }
 
@@ -576,32 +533,43 @@ impl<M: SdeModel> Equation for SDE<M> {
             .into_matrix(self.nparticles)
     }
 
-    /// Particle-filter estimate of the log-likelihood.
-    fn log_likelihood(
+    fn visit_predictions<T: PredictionVisitor>(
         &self,
         subject: &Subject,
         parameters: &[f64],
-        error_models: &AssayErrorModels,
-    ) -> Result<f64, PharmsolError> {
-        self.validate_error_models(error_models)?;
-        self.cached_log_likelihood(subject, parameters, error_models)
+        visitor: &mut T,
+    ) -> Result<(), T::Error> {
+        self.run_visitor(subject, parameters, visitor, false)
+            .map(|_| ())
     }
 
-    /// One particle-filter run: the filtered (resampled) particle predictions
-    /// and the likelihood estimate they produced. Uncached.
-    fn simulate(
+    fn predict_with<T: PredictionVisitor>(
         &self,
         subject: &Subject,
         parameters: &[f64],
-        error_models: Option<&AssayErrorModels>,
-    ) -> Result<(Array2<Prediction>, Option<f64>), PharmsolError> {
-        let Some(error_models) = error_models else {
-            return Ok((self.predict(subject, parameters)?, None));
+        visitor: &mut T,
+    ) -> Result<Self::P, T::Error> {
+        Ok(self
+            .run_visitor(subject, parameters, visitor, true)?
+            .into_matrix(self.nparticles)?)
+    }
+
+    fn cached_particle_summary<E>(
+        &self,
+        subject: &Subject,
+        parameters: &[f64],
+        policy_key: u64,
+        compute: impl FnOnce() -> Result<f64, E>,
+    ) -> Result<f64, E> {
+        let Some(cache) = &self.cache else {
+            return compute();
         };
-        self.validate_error_models(error_models)?;
-        let run = self.run_particles(subject, parameters, Mode::ScoreAndPredict(error_models))?;
-        let likelihood = run.log_likelihood.exp();
-        Ok((run.into_matrix(self.nparticles)?, Some(likelihood)))
+        let key = (
+            mix(mix(subject.hash(), self.seed), self.nparticles as u64),
+            salted_parameters_hash(parameters, 1),
+            policy_key,
+        );
+        cache.get_or_try_insert(key, compute)
     }
 }
 

@@ -24,14 +24,11 @@
 //! - [`Event`], [`Bolus`], [`Infusion`], and [`Observation`] for explicit
 //!   event-level control.
 //! - [`Covariate`] and [`Covariates`] for time-varying subject characteristics.
-//! - [`ErrorModel`], [`ResidualErrorModel`], and [`ObservationError`] for the
-//!   different error surfaces used by downstream workflows.
+//! - [`ErrorPoly`] for optional per-observation coefficients supplied by the data file.
 //!
 //! # Choose A Data Input Path
 //!
 //! - Use `Subject::builder` when you are authoring a schedule directly in Rust.
-//! - Use [`row::DataRow`] and [`row::DataRowBuilder`] for the existing
-//!   Pmetrics-shaped row ingestion API.
 //! - Use [`parser::read_pmetrics`] when you are loading a Pmetrics-style file
 //!   from disk.
 //! - Use [`Event`] variants directly when you already have validated event
@@ -52,17 +49,6 @@
 //! [`Occasion`] indices are different: they are integer period markers used to
 //! separate repeated dosing blocks within one subject.
 //!
-//! # Error Surfaces
-//!
-//! This module exposes three related but different error families:
-//!
-//! - [`ErrorModel`] for assay or measurement error driven by the observation
-//!   value, commonly used in non-parametric workflows.
-//! - [`ResidualErrorModel`] for residual unexplained variability driven by the
-//!   prediction value, commonly used in parametric workflows.
-//! - [`ObservationError`] for invalid or insufficient observation data during
-//!   profile construction and related preprocessing.
-//!
 //! # Example
 //!
 //! ```rust
@@ -82,17 +68,15 @@
 
 pub mod auc;
 pub mod builder;
+mod coefficients;
 pub mod covariate;
-pub mod error_model;
 pub mod event;
 pub mod observation_error;
 pub mod parser;
-pub mod residual_error;
 pub mod structs;
 pub use crate::nca::{MetricsError, ObservationMetrics};
+pub use coefficients::ErrorPoly;
 pub use covariate::*;
-pub use error_model::*;
 pub use event::*;
 pub use observation_error::ObservationError;
-pub use residual_error::*;
 pub use structs::{Data, Occasion, Subject};

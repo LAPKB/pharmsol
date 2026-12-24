@@ -131,9 +131,7 @@ fn infusion_inputs_match_state_dimension() {
 }
 
 #[test]
-fn log_likelihood_matrix_reuses_cached_predictions() {
-    use crate::data::error_model::{AssayErrorModel, ErrorPoly};
-    use crate::simulator::likelihood::log_likelihood_matrix;
+fn repeated_support_points_reuse_cached_predictions() {
     use crate::{Cache, Data};
     use ndarray::array;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -167,29 +165,32 @@ fn log_likelihood_matrix_reuses_cached_predictions() {
         .observation(2.0, 3.5, 0)
         .build()]);
     let support_points = array![[0.2, 20.0], [0.3, 25.0]];
-    let error_models = AssayErrorModels::new()
-        .add(
-            0,
-            AssayErrorModel::additive(ErrorPoly::new(1.0, 0.1, 0.0, 0.0), 0.5),
-        )
-        .unwrap();
-
-    let first =
-        log_likelihood_matrix(&analytical, &data, &support_points, &error_models, false).unwrap();
+    let predict = |model: &Analytical| {
+        support_points
+            .rows()
+            .into_iter()
+            .map(|site| {
+                model
+                    .predict(data.subjects()[0], site.as_slice().unwrap())
+                    .unwrap()
+                    .flat_predictions()
+            })
+            .collect::<Vec<_>>()
+    };
+    let first = predict(&analytical);
     let after_first = KERNEL_CALLS.load(Ordering::SeqCst);
-    assert!(after_first > 0, "the first matrix call must solve");
+    assert!(after_first > 0, "the first pass must solve");
     assert_eq!(
         analytical.cache.as_ref().unwrap().entry_count(),
         support_points.nrows(),
-        "the first matrix call must fill the prediction cache"
+        "the first pass must fill the prediction cache"
     );
 
-    let second =
-        log_likelihood_matrix(&analytical, &data, &support_points, &error_models, false).unwrap();
+    let second = predict(&analytical);
     assert_eq!(
         KERNEL_CALLS.load(Ordering::SeqCst),
         after_first,
-        "the second matrix call on the same support points must be served from the cache"
+        "the second pass on the same support points must be served from the cache"
     );
     assert_eq!(first, second);
 
@@ -201,10 +202,9 @@ fn log_likelihood_matrix_reuses_cached_predictions() {
         "predict must reuse the cached prediction"
     );
 
-    // The cache only saves work: without it the matrix is the same.
+    // The cache only saves work: without it the predictions are the same.
     let uncached = analytical.disable_cache();
-    let third =
-        log_likelihood_matrix(&uncached, &data, &support_points, &error_models, false).unwrap();
+    let third = predict(&uncached);
     assert!(KERNEL_CALLS.load(Ordering::SeqCst) > after_first);
     assert_eq!(first, third);
 }

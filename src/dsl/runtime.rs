@@ -62,7 +62,7 @@ use super::jit::{compile_execution_model_to_jit, JitCompileError};
 use super::model::{RuntimeAnalyticalModel, RuntimeOdeModel, RuntimeSdeModel};
 use super::model_info::RuntimeModelInfo;
 use crate::{
-    simulator::likelihood::{Prediction, SubjectPredictions},
+    simulator::predictions::{Prediction, SubjectPredictions},
     Equation, Parameters, PharmsolError, Subject, ValidatedModelMetadata,
 };
 use pharmsol_dsl::{
@@ -430,9 +430,7 @@ out(cp) = central / v ~ continuous()
     #[cfg(feature = "regions")]
     mod regional_source {
         use super::*;
-        use crate::{
-            regions::RegionalModel, AssayErrorModel, AssayErrorModels, Cache, Data, ErrorPoly,
-        };
+        use crate::{Cache, Predictions};
 
         const ANALYTICAL: &str = r#"
 name = decay
@@ -452,20 +450,12 @@ out(cp) = central / v
                 .bolus(0.0, 1.0, route)
                 .observation(1.0, 0.5, "cp")
                 .build();
-            let errors = AssayErrorModels::new()
-                .add(
-                    "cp",
-                    AssayErrorModel::additive_fixed(ErrorPoly::new(1., 0., 0., 0.), 0.),
-                )
-                .unwrap();
-            let regional = RegionalModel::from_equation(
-                model,
-                &Data::new(vec![subject]),
-                &errors,
-                Default::default(),
-            )
-            .unwrap();
-            assert_eq!(regional.parameters(), ["ke", "v"]);
+            let predictions = model
+                .predict(&subject, &[0.2, 1.0])
+                .unwrap()
+                .get_predictions();
+            assert_eq!(predictions.len(), 1);
+            assert!(predictions[0].prediction().is_finite());
         }
 
         #[test]

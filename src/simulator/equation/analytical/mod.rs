@@ -32,7 +32,6 @@ use super::model::{
 #[cfg(any(feature = "macro-source", all(feature = "dsl", feature = "regions")))]
 use super::RegionalSource;
 use super::{salted_parameters_hash, Cache, Equation, ValidatedModelMetadata};
-use crate::data::error_model::AssayErrorModels;
 use crate::prelude::simulator::SubjectPredictions;
 use crate::simulator::cache::{PredictionCache, PredictionKey, DEFAULT_CACHE_SIZE};
 use crate::simulator::{AnalyticalEq, T, V};
@@ -180,7 +179,7 @@ impl<M: AnalyticalModel> Analytical<M> {
 
         let p = V::from_vec(parameters.to_vec(), NalgebraContext::new());
         let mut scratch = Scratch::new(&self.model, parameters.len());
-        let mut output = SubjectPredictions::default();
+        let mut output = SubjectPredictions::for_subject(subject);
         for occasion in subject.occasions() {
             self.simulate_occasion(occasion, &p, &mut scratch, &mut output)
                 .map_err(in_context)?;
@@ -380,15 +379,25 @@ impl<M: AnalyticalModel> Equation for Analytical<M> {
             .map(Arc::unwrap_or_clone)
     }
 
-    fn log_likelihood(
+    #[inline]
+    fn visit_predictions<T: super::PredictionVisitor>(
         &self,
         subject: &Subject,
         parameters: &[f64],
-        error_models: &AssayErrorModels,
-    ) -> Result<f64, PharmsolError> {
-        self.validate_error_models(error_models)?;
-        self.predictions(subject, parameters)?
-            .log_likelihood(error_models)
+        visitor: &mut T,
+    ) -> Result<(), T::Error> {
+        visitor.trajectory(self.predictions(subject, parameters)?.predictions())
+    }
+
+    fn predict_with<T: super::PredictionVisitor>(
+        &self,
+        subject: &Subject,
+        parameters: &[f64],
+        visitor: &mut T,
+    ) -> Result<SubjectPredictions, T::Error> {
+        let predictions = self.predict(subject, parameters)?;
+        visitor.trajectory(predictions.predictions())?;
+        Ok(predictions)
     }
 }
 

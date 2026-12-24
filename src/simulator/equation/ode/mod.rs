@@ -4,7 +4,7 @@
 //! The same driver runs handwritten models ([`NativeOde`], built by
 //! [`ODE::new`] or [`ode!`](crate::ode!)) and DSL-compiled ones.
 
-mod advance;
+pub(crate) mod advance;
 mod closure;
 mod native;
 
@@ -21,7 +21,6 @@ use diffsol::{
 
 use crate::{
     data::Covariates,
-    error_model::AssayErrorModels,
     prelude::simulator::SubjectPredictions,
     simulator::{M as Matrix, V},
     Occasion, PharmsolError, Subject,
@@ -270,7 +269,7 @@ impl<M: OdeModel> ODE<M> {
 
         let p = V::from_vec(parameters.to_vec(), NalgebraContext::new());
         let mut scratch = Scratch::new(&self.model);
-        let mut output = SubjectPredictions::default();
+        let mut output = SubjectPredictions::for_subject(subject);
         for occasion in subject.occasions() {
             self.simulate_occasion(occasion, &p, &mut scratch, &mut output)
                 .map_err(in_context)?;
@@ -563,15 +562,25 @@ impl<M: OdeModel> Equation for ODE<M> {
             .map(Arc::unwrap_or_clone)
     }
 
-    fn log_likelihood(
+    #[inline]
+    fn visit_predictions<T: super::PredictionVisitor>(
         &self,
         subject: &Subject,
         parameters: &[f64],
-        error_models: &AssayErrorModels,
-    ) -> Result<f64, PharmsolError> {
-        self.validate_error_models(error_models)?;
-        self.predictions(subject, parameters)?
-            .log_likelihood(error_models)
+        visitor: &mut T,
+    ) -> Result<(), T::Error> {
+        visitor.trajectory(self.predictions(subject, parameters)?.predictions())
+    }
+
+    fn predict_with<T: super::PredictionVisitor>(
+        &self,
+        subject: &Subject,
+        parameters: &[f64],
+        visitor: &mut T,
+    ) -> Result<SubjectPredictions, T::Error> {
+        let predictions = self.predict(subject, parameters)?;
+        visitor.trajectory(predictions.predictions())?;
+        Ok(predictions)
     }
 }
 

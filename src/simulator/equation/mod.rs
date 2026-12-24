@@ -8,7 +8,7 @@
 //! - choose between deterministic ODE, analytical, and stochastic SDE models
 //! - attach metadata so dataset labels such as `"iv"` and `"cp"` resolve by
 //!   name instead of by dense numeric index
-//! - work with prediction or likelihood APIs across equation families
+//! - work with prediction and visitor APIs across equation families
 //!
 //! # Equation Families
 //!
@@ -63,6 +63,7 @@ pub mod analytical;
 pub mod metadata;
 pub mod model;
 pub mod ode;
+pub(crate) mod schedule;
 pub mod sde;
 pub use analytical::*;
 pub use metadata::*;
@@ -71,12 +72,8 @@ pub use ode::*;
 pub use pharmsol_dsl::{AnalyticalKernel, ModelKind};
 pub use sde::*;
 
-use crate::{
-    error_model::{AssayErrorModels, ErrorModelError},
-    OutputLabel, PharmsolError, Subject,
-};
-
-use super::likelihood::Prediction;
+use super::predictions::Prediction;
+use crate::{PharmsolError, Subject};
 
 // Keep the declaration on the equation, since a JitModel can be rewrapped
 // in a different driver. Clones share the original DSL text.
@@ -105,9 +102,36 @@ pub trait Predictions {
     ///
     /// Particle containers return the mean prediction across particles.
     fn get_predictions(&self) -> Vec<Prediction>;
+}
 
-    /// Calculate the log-likelihood of the predictions given an error model.
-    fn log_likelihood(&self, error_models: &AssayErrorModels) -> Result<f64, PharmsolError>;
+/// What the simulator should do after presenting one cloud of particles.
+#[derive(Debug)]
+pub enum ParticleAction {
+    /// Keep every particle and consume no resampling draw.
+    Skip,
+    /// Resample using one nonnegative weight per particle, in the supplied order.
+    /// The sum must be positive and finite. The simulator normalizes the weights.
+    Resample(Vec<f64>),
+    /// Finish the entire subject immediately, including any remaining occasions.
+    Stop,
+}
+
+/// Consume simulation output without copying a cached trajectory.
+///
+/// Deterministic models call [Self::trajectory] once. A particle model calls
+/// [Self::particles] at each observation, before advancing to the next event.
+/// A visitor may accumulate its own result. Callbacks run on the calling thread.
+pub trait PredictionVisitor {
+    /// Errors from either the simulator or the visitor.
+    type Error: From<PharmsolError>;
+
+    /// All predictions for one subject, in simulation order.
+    fn trajectory(&mut self, predictions: &[Prediction]) -> Result<(), Self::Error>;
+
+    /// One prediction per particle at a single observation.
+    fn particles(&mut self, _predictions: &[Prediction]) -> Result<ParticleAction, Self::Error> {
+        Err(PharmsolError::OtherError("visitor does not support particle models".into()).into())
+    }
 }
 
 /// Trait for enabling prediction caching on equation types.
@@ -203,75 +227,69 @@ pub trait Equation: Clone + Send + Sync + 'static {
     /// Results may be served from the equation's cache.
     fn predict(&self, subject: &Subject, parameters: &[f64]) -> Result<Self::P, PharmsolError>;
 
-    /// Log-likelihood of the subject's observations.
+    /// Deliver predictions to a visitor, including on cache hits.
     ///
-    /// Uses observation-based sigma, appropriate for non-parametric algorithms.
-    /// For parametric algorithms (SAEM, FOCE), use [`crate::ResidualErrorModels`]
-    /// directly.
-    fn log_likelihood(
+    /// The default adapts an existing deterministic equation. Implementations
+    /// that propagate particles must override this method to visit each cloud
+    /// before resampling. A mean trajectory loses this information.
+    fn visit_predictions<T: PredictionVisitor>(
         &self,
         subject: &Subject,
         parameters: &[f64],
-        error_models: &AssayErrorModels,
-    ) -> Result<f64, PharmsolError>;
+        visitor: &mut T,
+    ) -> Result<(), T::Error> {
+        check_trajectory_visitor(self)?;
+        visitor.trajectory(&self.predict(subject, parameters)?.get_predictions())
+    }
 
-    /// Simulate a subject and, when error models are given, also return the
-    /// likelihood (not log-likelihood) of its observations.
+    /// Reuse a pure scalar summary of a seeded particle simulation.
     ///
-    /// The default scores the returned predictions, so it simulates once.
-    fn simulate(
+    /// The caller's key must identify both the policy and all its settings.
+    /// The simulator supplies the subject, parameters, seed and particle count.
+    /// Errors are never stored. Deterministic models already cache trajectories
+    /// and simply run the closure. Use [Self::visit_predictions] directly for
+    /// visitors with side effects, which must run on every call.
+    #[inline]
+    fn cached_particle_summary<E>(
+        &self,
+        _subject: &Subject,
+        _parameters: &[f64],
+        _policy_key: u64,
+        compute: impl FnOnce() -> Result<f64, E>,
+    ) -> Result<f64, E> {
+        compute()
+    }
+
+    /// Return the trajectory while also passing it to a visitor.
+    /// For an SDE, the result records the particle cloud before each
+    /// resampling decision. The visitor controls subsequent propagation.
+    fn predict_with<T: PredictionVisitor>(
         &self,
         subject: &Subject,
         parameters: &[f64],
-        error_models: Option<&AssayErrorModels>,
-    ) -> Result<(Self::P, Option<f64>), PharmsolError> {
-        if let Some(error_models) = error_models {
-            self.validate_error_models(error_models)?;
-        }
+        visitor: &mut T,
+    ) -> Result<Self::P, T::Error> {
+        check_trajectory_visitor(self)?;
         let predictions = self.predict(subject, parameters)?;
-        let likelihood = match error_models {
-            Some(error_models) => Some(predictions.log_likelihood(error_models)?.exp()),
-            None => None,
-        };
-        Ok((predictions, likelihood))
-    }
-
-    /// Check that every label names one of this equation's outputs.
-    ///
-    /// Run once per call, before simulating, so an error model for an output
-    /// the equation does not declare fails up front instead of being ignored.
-    #[doc(hidden)]
-    fn validate_output_labels<'a>(
-        &self,
-        labels: impl IntoIterator<Item = &'a OutputLabel>,
-    ) -> Result<(), PharmsolError> {
-        for label in labels {
-            let declared = match self.metadata() {
-                Some(metadata) => metadata.output_for_label(label.as_str()).is_some(),
-                None => label.index().is_some_and(|slot| slot < self.nouteqs()),
-            };
-            if !declared {
-                return Err(ErrorModelError::UnknownOutputLabel(label.to_string()).into());
-            }
-        }
-        Ok(())
-    }
-
-    /// [`Self::validate_output_labels`] for an assay error-model set.
-    #[doc(hidden)]
-    fn validate_error_models(&self, error_models: &AssayErrorModels) -> Result<(), PharmsolError> {
-        self.validate_output_labels(error_models.labels())
+        visitor.trajectory(&predictions.get_predictions())?;
+        Ok(predictions)
     }
 }
 
-/// Hash parameter vectors to a u64 for cache key generation.
-#[inline(always)]
-pub(crate) fn parameters_hash(parameters: &[f64]) -> u64 {
-    salted_parameters_hash(parameters, 0)
+fn check_trajectory_visitor<E: Equation>(equation: &E) -> Result<(), PharmsolError> {
+    if equation
+        .metadata()
+        .is_some_and(|m| m.kind() == ModelKind::Sde)
+        || std::any::TypeId::of::<E::P>() == std::any::TypeId::of::<ndarray::Array2<Prediction>>()
+    {
+        return Err(PharmsolError::OtherError(
+            "a particle equation must implement the requested particle visitor method".into(),
+        ));
+    }
+    Ok(())
 }
 
-/// [`parameters_hash`] combined with `salt`, e.g. a hash of solver settings
-/// that change the result.
+/// Hash the parameter vector together with settings that affect the result.
 #[inline(always)]
 pub(crate) fn salted_parameters_hash(parameters: &[f64], salt: u64) -> u64 {
     use std::hash::{Hash, Hasher};

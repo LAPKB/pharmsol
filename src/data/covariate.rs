@@ -338,7 +338,8 @@ impl Covariate {
     // Right-continuous piece used by the validated integrator up to the
     // next knot. Reuse the same frozen coefficients as interpolate().
     #[cfg(feature = "regions")]
-    pub(crate) fn regional_piece(&self, time: f64) -> Option<(f64, f64)> {
+    /// Linear coefficients on the active segment, including the simulator’s endpoint rules.
+    pub fn regional_piece(&self, time: f64) -> Option<(f64, f64)> {
         let first = *self.observations.first()?;
         if time < first.0 {
             return Some((first.1, 0.0));
@@ -498,7 +499,7 @@ impl Covariates {
     }
 
     /// Collect exact covariate discontinuity and derivative-knot times.
-    pub(crate) fn ode_breakpoint_times(&self) -> Result<Vec<f64>, CovariateError> {
+    pub fn ode_breakpoint_times(&self) -> Result<Vec<f64>, CovariateError> {
         let mut breakpoints = Vec::new();
         for covariate in self.covariates.values() {
             breakpoints.extend(covariate.ode_breakpoint_times()?);

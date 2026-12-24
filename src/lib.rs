@@ -117,8 +117,16 @@ pub mod nca;
 pub mod optimize;
 mod parameter_order;
 mod parameters;
+/// Shared model metadata and resolved schedules for deterministic model analysis.
+/// This feature retains the equation source without requiring an interval library.
 #[cfg(feature = "regions")]
-pub mod regions;
+pub mod model_source {
+    pub use crate::model_info::RuntimeModelInfo;
+    pub use crate::simulator::equation::{
+        ode::advance::validate_resolved_ode_schedule,
+        schedule::{finish_schedule, InfusionDose, Schedule, Step},
+    };
+}
 pub mod simulator;
 #[cfg(all(test, feature = "dsl"))]
 mod test_fixtures;
@@ -128,14 +136,14 @@ pub use crate::data::builder::SubjectBuilderExt;
 pub use crate::data::Interpolation::*;
 pub use crate::data::*;
 pub use crate::optimize::effect::{estimate_effect_2, estimate_effect_3};
-pub use crate::optimize::parameters::ParameterOptimizer;
 pub use crate::simulator::equation::analytical::*;
 pub use crate::simulator::equation::metadata;
 pub use crate::simulator::equation::{
     self,
     ode::{ExplicitRkTableau, OdeSolver, SdirkTableau},
     Analytical, AnalyticalKernel, Cache, Equation, ModelKind, ModelMetadata, ModelMetadataError,
-    NameDomain, Predictions, RouteInputPolicy, RouteKind, ValidatedModelMetadata, ODE, SDE,
+    NameDomain, ParticleAction, PredictionVisitor, Predictions, RouteInputPolicy, RouteKind,
+    ValidatedModelMetadata, ODE, SDE,
 };
 pub use error::PharmsolError;
 pub use nalgebra::dmatrix;
@@ -206,7 +214,7 @@ pub use pharmsol_macros::ode_with_source as __ode_with_source_impl;
 ///
 /// Accepts the straight-line arithmetic subset of [`ode!`]. Returns
 /// `(ODE, &'static str)`. Pass the second component to
-/// [`regions::RegionalModel::new`] or retrieve the same source from the
+/// a source-based evaluator or retrieve the same source from the
 /// native equation via [`Equation::regional_source`]. Cloning or changing
 /// solver and cache settings preserves the source. Changing the model's
 /// dimensions or replacing its metadata clears it.
@@ -381,9 +389,7 @@ pub mod prelude {
     // Data submodule for organized access and backward compatibility
     pub mod data {
         pub use crate::data::{
-            error_model::{AssayErrorModel, AssayErrorModels},
             parser::{read_pmetrics, DataError, DataRow, DataRowBuilder},
-            residual_error::{ResidualErrorModel, ResidualErrorModels},
             Covariates, Data, Event, Occasion, Subject,
         };
     }
@@ -391,9 +397,8 @@ pub mod prelude {
     // Direct data re-exports for convenience
     pub use crate::data::{
         builder::SubjectBuilderExt,
-        error_model::{AssayErrorModel, AssayErrorModels, ErrorPoly},
         event::{AUCMethod, BLQRule, OutputLabel, Route},
-        Covariates, Data, Event, Interpolation, Occasion, Subject,
+        Covariates, Data, ErrorPoly, Event, Interpolation, Occasion, Subject,
     };
 
     // NCA extension traits (provides .nca(), .nca_all(), etc. on data types)
@@ -404,29 +409,25 @@ pub mod prelude {
     // AUC primitives for direct use on raw arrays
     pub use crate::data::auc::{auc, auc_interval, aumc, interpolate_linear};
 
-    #[allow(deprecated)]
     // Simulator submodule for organized access to simulation types.
     pub mod simulator {
         pub use crate::simulator::{
-            cache::{self, PredictionCache, SdeLikelihoodCache, DEFAULT_CACHE_SIZE},
+            cache::{self, ParticleSummaryCache, PredictionCache, DEFAULT_CACHE_SIZE},
             equation,
-            equation::Equation,
-            likelihood::{
-                log_likelihood_batch, log_likelihood_matrix, log_likelihood_subject, log_psi, psi,
-                PopulationPredictions, Prediction, SubjectPredictions,
-            },
+            equation::{Equation, ParticleAction, PredictionVisitor},
+            predictions::{PopulationPredictions, Prediction, SubjectPredictions},
         };
     }
 
     // Direct simulator re-exports for convenience
     pub use crate::simulator::{
-        cache::{PredictionCache, SdeLikelihoodCache, DEFAULT_CACHE_SIZE},
+        cache::{ParticleSummaryCache, PredictionCache, DEFAULT_CACHE_SIZE},
         equation::{
             self,
             ode::{ExplicitRkTableau, OdeSolver, SdirkTableau},
-            Equation,
+            Equation, ParticleAction, PredictionVisitor,
         },
-        likelihood::{Prediction, SubjectPredictions},
+        predictions::{Prediction, SubjectPredictions},
     };
 
     // Analytical model functions

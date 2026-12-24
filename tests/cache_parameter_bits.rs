@@ -1,25 +1,18 @@
 //! An opaque callback may inspect the sign bit of a parameter.
-use pharmsol::{analytical, ode, Cache, Equation, Subject, SubjectBuilderExt};
+use pharmsol::{analytical, ode, Cache, Equation, Predictions, Subject, SubjectBuilderExt};
 
 fn check(eq: impl Equation + Cache) {
     let subject = Subject::builder("p").observation(0., 0., "cp").build();
-    let errors = pharmsol::AssayErrorModels::new()
-        .add(
-            "cp",
-            pharmsol::AssayErrorModel::additive_fixed(
-                pharmsol::ErrorPoly::new(0.1, 0., 0., 0.),
-                0.,
-            ),
-        )
-        .unwrap();
     let direct = eq.clone().disable_cache();
     for x in [-0.0, 0.0, -0.0] {
         let parameters = [0.2, x];
         assert_eq!(
-            eq.log_likelihood(&subject, &parameters, &errors).unwrap(),
+            eq.predict(&subject, &parameters).unwrap().get_predictions()[0].prediction(),
             direct
-                .log_likelihood(&subject, &parameters, &errors)
+                .predict(&subject, &parameters)
                 .unwrap()
+                .get_predictions()[0]
+                .prediction()
         );
     }
 }

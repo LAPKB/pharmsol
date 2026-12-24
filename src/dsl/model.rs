@@ -1048,7 +1048,7 @@ mod tests {
     use crate::dsl::model_info::{RuntimeCovariateInfo, RuntimeOutputInfo};
     use crate::simulator::equation::model::resolve_input;
     use crate::simulator::equation::Cache;
-    use crate::simulator::likelihood::log_likelihood_matrix;
+    use crate::Equation;
     use crate::InputLabel;
     use crate::PharmsolError;
     use crate::{
@@ -1057,8 +1057,6 @@ mod tests {
         prelude::SubjectPredictions,
         Parameters, Subject,
     };
-    use crate::{AssayErrorModels, Data, Equation};
-    use ndarray::array;
     use pharmsol_dsl::execution::ModelFunctionKind;
     use pharmsol_dsl::{
         AnalyticalKernel, AnalyticalStructureInputKind, CovariateInterpolation, ModelKind,
@@ -1570,15 +1568,22 @@ mod tests {
             .expect("predictions should come from the cache");
         assert_eq!(predictions.flat_predictions(), expected.flat_predictions());
 
-        let matrix = log_likelihood_matrix(
-            &model,
-            &Data::new(vec![subject]),
-            &array![[0.2, 20.0]],
-            &AssayErrorModels::new(),
-            false,
-        )
-        .expect("matrix should be served from the cache");
-        assert_eq!(matrix[[0, 0]], 0.0);
+        struct Rows(usize);
+        impl crate::PredictionVisitor for Rows {
+            type Error = PharmsolError;
+            fn trajectory(
+                &mut self,
+                values: &[crate::prelude::Prediction],
+            ) -> Result<(), Self::Error> {
+                self.0 = values.len();
+                Ok(())
+            }
+        }
+        let mut rows = Rows(usize::MAX);
+        model
+            .visit_predictions(&subject, &parameters, &mut rows)
+            .unwrap();
+        assert_eq!(rows.0, expected.predictions().len());
     }
 
     #[test]

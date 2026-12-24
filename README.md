@@ -1,7 +1,5 @@
 # pharmsol
 
-The optional [regional simulator](REGIONS.md) encloses deterministic trajectories over parameter ranges with fixed assay errors.
-
 [![Build](https://github.com/LAPKB/pharmsol/actions/workflows/build.yml/badge.svg)](https://github.com/LAPKB/pharmsol/actions/workflows/build.yml)
 [![Documentation](https://github.com/LAPKB/pharmsol/actions/workflows/docs.yml/badge.svg)](https://github.com/LAPKB/pharmsol/actions/workflows/docs.yml)
 [![DOI](https://joss.theoj.org/papers/10.21105/joss.10580/status.svg)](https://doi.org/10.21105/joss.10580)
@@ -114,8 +112,15 @@ See [examples/dsl_runtime.rs](examples/dsl_runtime.rs) for the in-repo JIT flow 
 small analytical covariate example written both as DSL JIT source and as an
 `analytical!` model.
 
-The optional [regions feature](REGIONS.md) bounds log likelihoods for deterministic
-ODE and analytical models with fixed assay errors.
+Use `Equation::predict` to collect a trajectory or `Equation::visit_predictions` to
+process it as part of a larger calculation. A visitor can supply resampling
+weights for stochastic models. `Equation::predict_with` also returns the
+predictions from the same run. See [the visitor examples](tests/prediction_visitor.rs).
+
+The optional `regions` feature exposes model source and event schedules for
+downstream analysis. PMcore implements statistical observation models and
+regional bounds. Pmetrics records keep their censoring flags and C0–C3 fields
+when read, simulated and written.
 
 ## Performance
 

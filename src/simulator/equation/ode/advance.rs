@@ -36,7 +36,7 @@ fn checked_local_time(
 /// solver starts at local `t = 0` at the first resolved event. Schedule
 /// validation is absolute-time validation; a later time may need a coordinate
 /// shift before it is passed to diffsol.
-pub(crate) fn validate_resolved_ode_schedule(steps: &[Step]) -> Result<f64, PharmsolError> {
+pub fn validate_resolved_ode_schedule(steps: &[Step]) -> Result<f64, PharmsolError> {
     let first_event_time = steps.first().map(Step::time).unwrap_or(0.0);
     if !first_event_time.is_finite() {
         return Err(PharmsolError::OtherError(format!(

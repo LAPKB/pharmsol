@@ -1,6 +1,6 @@
 pub mod cache;
 pub mod equation;
-pub(crate) mod likelihood;
+pub mod predictions;
 use diffsol::{NalgebraMat, NalgebraVec};
 
 use crate::data::Covariates;
@@ -232,4 +232,4 @@ impl Default for Neqs {
 }
 
 // Re-export cache types at the simulator level for convenience.
-pub use cache::{PredictionCache, SdeLikelihoodCache, DEFAULT_CACHE_SIZE};
+pub use cache::{ParticleSummaryCache, PredictionCache, DEFAULT_CACHE_SIZE};

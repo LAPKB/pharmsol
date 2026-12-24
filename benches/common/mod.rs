@@ -1,4 +1,4 @@
-//! Shared bench fixtures (workloads, subjects, params, error models, model factories)
+//! Shared bench fixtures (workloads, subjects, params, model factories)
 //! used by both `native_matrix.rs` and `dsl_matrix.rs`. Every backend measures the
 //! same model + subject + params so only the engine varies between cells.
 //!
@@ -67,7 +67,7 @@ impl SolverKind {
 /// 9 sampling points for the short workload.
 const SHORT_TIMES: &[f64] = &[0.25, 0.5, 1.0, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0];
 
-/// Synthetic plasma concentrations — only need to exercise the likelihood path, not match any model.
+/// Synthetic plasma concentrations — only need to exercise observation handling, not match any model.
 const SHORT_OBS: &[f64] = &[0.50, 0.90, 1.60, 2.40, 2.10, 1.50, 1.05, 0.72, 0.48];
 
 /// 14 sampling points for the repeat workload.
@@ -102,12 +102,12 @@ fn build_subject(workload: Workload, id: String, offset: f64) -> Subject {
     builder.build()
 }
 
-/// Single subject with observations — used for log-likelihood benches.
-pub fn subject_for_likelihood(workload: Workload) -> Subject {
+/// Single subject with observations — used for prediction benches.
+pub fn benchmark_subject(workload: Workload) -> Subject {
     build_subject(workload, format!("{}-lik", workload.label()), 0.0)
 }
 
-/// Population dataset for `log_likelihood_matrix`: `n` subjects, same template with small obs perturbations.
+/// Population dataset for the prediction grid: `n` subjects, same template with small obs perturbations.
 pub fn matrix_data(workload: Workload, n: usize) -> Data {
     let subjects = (0..n)
         .map(|i| {
@@ -131,7 +131,7 @@ pub fn named_params(workload: Workload) -> Vec<(&'static str, f64)> {
     }
 }
 
-/// Support-point grid for `log_likelihood_matrix`, shape `(n, nparams)`.
+/// Support-point grid for the prediction grid, shape `(n, nparams)`.
 /// Rows are small perturbations of [`named_params`], so every row is a distinct cache key.
 pub fn support_points(workload: Workload, n: usize) -> Array2<f64> {
     let base: Vec<f64> = named_params(workload).into_iter().map(|(_, v)| v).collect();
@@ -143,19 +143,37 @@ pub fn support_points(workload: Workload, n: usize) -> Array2<f64> {
     })
 }
 
-// ───────────────────────────── Error models ──────────────────────────
-
-/// Assay error model for `log_likelihood` / `log_likelihood_matrix`.
-pub fn assay_error_models() -> AssayErrorModels {
-    AssayErrorModels::new()
-        .add(
-            "plasma",
-            AssayErrorModel::additive(ErrorPoly::new(0.1, 0.1, 0.0, 0.0), 0.0),
-        )
-        .expect("plasma assay error model")
+pub fn bench_predict<E: Equation>(
+    b: &mut criterion::Bencher,
+    model: &E,
+    subject: &Subject,
+    theta: &pharmsol::Parameters,
+) {
+    use std::hint::black_box;
+    b.iter(|| model.predict(black_box(subject), black_box(theta)).unwrap());
 }
 
-// ───────────────────────────── Macro factories ───────────────────────
+pub fn bench_matrix<E: Equation + pharmsol::Cache>(
+    b: &mut criterion::Bencher,
+    model: &E,
+    data: &Data,
+    theta: &Array2<f64>,
+) {
+    use rayon::prelude::*;
+    use std::hint::black_box;
+    // Keep each iteration cold without measuring cache eviction.
+    b.iter_batched(
+        || model.clear_cache(),
+        |()| {
+            data.iter().as_slice().par_iter().for_each(|subject| {
+                for site in theta.rows() {
+                    black_box(model.predict(subject, site.as_slice().unwrap()).unwrap());
+                }
+            });
+        },
+        criterion::BatchSize::PerIteration,
+    );
+}
 
 pub fn macro_ode(workload: Workload) -> ODE {
     match workload {

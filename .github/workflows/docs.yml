@@ -25,8 +25,6 @@ jobs:
         uses: actions/configure-pages@v6
       - name: Clean docs folder
         run: cargo clean --doc
-      - name: Set up native regional libraries
-        uses: ./.github/actions/setup-mpfr
       - name: Build docs
         run: cargo doc --no-deps --all-features
       - name: Add redirect

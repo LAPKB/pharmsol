@@ -40,9 +40,6 @@ jobs:
                   key: coverage
                   save-if: ${{ github.ref == 'refs/heads/main' }}
 
-            - name: Set up native regional libraries
-              uses: ./.github/actions/setup-mpfr
-
             - name: Collect coverage
               run: |
                   cargo llvm-cov --workspace --all-features \
