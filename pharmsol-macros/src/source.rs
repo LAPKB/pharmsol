@@ -116,7 +116,7 @@ pub(crate) fn expand(mut input: OdeInput) -> Result<TokenStream> {
     let krate = input.krate.clone();
     let jump = split_boluses(&mut input)?;
     let native = crate::expand::ode::expand_model(input, true)?;
-    Ok(quote! { #krate::equation::ODE::__ode_with_source(|| (#native, #source), #jump) })
+    Ok(quote! { #krate::equation::ODE::__from_declaration(|| (#native, #source), #jump) })
 }
 
 // The DSL has already checked that each bolus occurs once, as a positive
@@ -316,7 +316,7 @@ impl<'a> Scope<'a> {
             Error::new_spanned(
                 e,
                 format!(
-                    "ode_with_source! requires explicit f64 arithmetic. Check expression {}",
+                    "regional evaluation requires explicit f64 arithmetic in {}",
                     quote!(#e)
                 ),
             )
@@ -362,7 +362,7 @@ impl<'a> Scope<'a> {
                 }
                 Ok(format!("{value:?}"))
             }
-            Expr::Group(g) if self.input.paired => self.expr(&g.expr),
+            Expr::Group(g) if self.input.diffeq.is_some() => self.expr(&g.expr),
             Expr::Paren(p) => self.expr(&p.expr),
             Expr::Unary(u) if matches!(u.op, UnOp::Neg(_)) => {
                 Ok(format!("(-{})", self.expr(&u.expr)?))
@@ -381,7 +381,7 @@ impl<'a> Scope<'a> {
                     self.expr(&x.right)?
                 ))
             }
-            Expr::MethodCall(m) if self.input.paired && m.turbofish.is_none() => {
+            Expr::MethodCall(m) if self.input.diffeq.is_some() && m.turbofish.is_none() => {
                 let op = m.method.to_string();
                 let a = self.expr(&m.receiver)?;
                 match (op.as_str(), m.args.len()) {
@@ -445,14 +445,9 @@ struct Declaration<'a> {
     diffeq: Option<&'a ExprClosure>,
     out: &'a ExprClosure,
     structure: Option<&'a syn::Ident>,
-    paired: bool,
 }
 
 fn lower(input: &OdeInput) -> Result<String> {
-    ode_declaration(input, true)
-}
-
-fn ode_declaration(input: &OdeInput, paired: bool) -> Result<String> {
     lower_model(&Declaration {
         name: &input.name,
         params: &input.params,
@@ -465,35 +460,7 @@ fn ode_declaration(input: &OdeInput, paired: bool) -> Result<String> {
         diffeq: Some(&input.diffeq),
         out: &input.out,
         structure: None,
-        paired,
     })
-}
-
-// Ordinary macros retain the unmodified native closure. Never assume that
-// a user-defined macro, helper, type-dependent method or invisible group
-// has the same semantics as its spelling in a generated model.
-pub(crate) fn ordinary_ode(input: &OdeInput) -> Option<String> {
-    if input.lag.is_some() {
-        return None;
-    }
-    // A native bolus is a difference of two flows. In a combined
-    // expression that subtraction may lose the entire dose.
-    let Expr::Block(b) = input.diffeq.body.as_ref() else {
-        return None;
-    };
-    let direct = b.block.stmts.iter().filter(|s| matches!(s,
-        Stmt::Expr(Expr::Assign(x), _) if matches!(ode_rhs_input(&x.right), Ok(Some((OdeRouteKind::Bolus, _))))
-    )).count();
-    if direct
-        != input
-            .routes
-            .iter()
-            .filter(|r| r.kind == OdeRouteKind::Bolus)
-            .count()
-    {
-        return None;
-    }
-    ode_declaration(input, false).ok()
 }
 
 pub(crate) fn ordinary_analytical(input: &AnalyticalInput) -> Option<String> {
@@ -527,7 +494,6 @@ pub(crate) fn ordinary_analytical(input: &AnalyticalInput) -> Option<String> {
         diffeq: None,
         out: &input.out,
         structure: Some(&input.structure),
-        paired: false,
     })
     .ok()
 }
@@ -644,7 +610,7 @@ fn lower_model(input: &Declaration<'_>) -> Result<String> {
         }
         for stmt in &b.block.stmts {
             match stmt {
-                Stmt::Local(local) if input.paired => {
+                Stmt::Local(local) if input.diffeq.is_some() => {
                     let bad = || {
                         Error::new_spanned(
                             local,

@@ -174,19 +174,16 @@ impl OdeModel for NativeOde {
 }
 
 impl ODE<NativeOde> {
-    /// Expansion hook for `ode_with_source!` in downstream crates only.
+    /// Expansion hook for the checked subset of `ode!`.
     /// The macro checks the shared declaration. Calling this directly bypasses
     /// that check, as arbitrary native functions cannot be verified against DSL.
     #[cfg(feature = "regions")]
     #[doc(hidden)]
-    pub fn __ode_with_source(
-        declare: fn() -> (Self, &'static str),
-        jump: Option<DiffEq>,
-    ) -> (Self, &'static str) {
+    pub fn __from_declaration(declare: fn() -> (Self, &'static str), jump: Option<DiffEq>) -> Self {
         let (mut native, source) = declare();
         native.model_mut().jump = jump;
         native.regional_source = Some(super::RegionalSource::Generated(source));
-        (native, source)
+        native
     }
 
     /// Build an ODE from handwritten functions.

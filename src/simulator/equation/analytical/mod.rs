@@ -29,7 +29,7 @@ use pharmsol_dsl::AnalyticalKernel;
 use super::model::{
     fill_active_rates, prepare_occasion, with_subject_context, InfusionDose, Model, Step,
 };
-#[cfg(any(feature = "macro-source", all(feature = "dsl", feature = "regions")))]
+#[cfg(feature = "regions")]
 use super::RegionalSource;
 use super::{salted_parameters_hash, Cache, Equation, ValidatedModelMetadata};
 use crate::prelude::simulator::SubjectPredictions;
@@ -63,12 +63,12 @@ pub trait AnalyticalModel: Model {
 #[derive(Clone, Debug)]
 pub struct Analytical<M = NativeAnalytical> {
     model: M,
-    #[cfg(any(feature = "macro-source", all(feature = "dsl", feature = "regions")))]
+    #[cfg(feature = "regions")]
     regional_source: Option<RegionalSource>,
     cache: Option<PredictionCache>,
 }
 
-#[cfg(feature = "macro-source")]
+#[cfg(feature = "regions")]
 impl Analytical<NativeAnalytical> {
     /// Expansion hook for the checked subset of `analytical!`.
     #[doc(hidden)]
@@ -106,7 +106,7 @@ impl<M: AnalyticalModel> Analytical<M> {
     pub fn from_model(model: M) -> Self {
         Self {
             model,
-            #[cfg(any(feature = "macro-source", all(feature = "dsl", feature = "regions")))]
+            #[cfg(feature = "regions")]
             regional_source: None,
             cache: Some(PredictionCache::new(DEFAULT_CACHE_SIZE)),
         }
@@ -123,7 +123,7 @@ impl<M: AnalyticalModel> Analytical<M> {
     /// switches to a fresh, empty cache of the same size (clones keep theirs).
     /// Any regional source also belongs to the old model.
     pub(crate) fn model_mut(&mut self) -> &mut M {
-        #[cfg(any(feature = "macro-source", all(feature = "dsl", feature = "regions")))]
+        #[cfg(feature = "regions")]
         {
             self.regional_source = None;
         }
@@ -357,7 +357,7 @@ impl<M: AnalyticalModel> Equation for Analytical<M> {
         self.model.metadata()
     }
 
-    #[cfg(any(feature = "macro-source", all(feature = "dsl", feature = "regions")))]
+    #[cfg(feature = "regions")]
     fn regional_source(&self) -> Option<&str> {
         self.regional_source.as_ref().map(RegionalSource::as_str)
     }

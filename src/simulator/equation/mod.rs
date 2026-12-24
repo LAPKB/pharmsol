@@ -179,8 +179,8 @@ pub trait Equation: Clone + Send + Sync + 'static {
 
     /// DSL source for the same model, when available for regional simulation.
     ///
-    /// [`ode_with_source!`](crate::ode_with_source!) generates both representations
-    /// together. With the `dsl` feature, `compile_module_source_to_runtime` also
+    /// [`ode!`](crate::ode!) and [`analytical!`](crate::analytical!) retain source
+    /// for supported declarations. With the `dsl` feature, `compile_module_source_to_runtime` also
     /// retains single-model ODE and analytical declarations. Implementors must
     /// return `None` if they cannot guarantee that the equations, labels and
     /// parameter order match the source.

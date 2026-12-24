@@ -149,10 +149,10 @@ pub use error::PharmsolError;
 pub use nalgebra::dmatrix;
 pub use parameters::{ParameterError, ParameterOrder, Parameters};
 pub use pharmsol_dsl::effect50;
-#[cfg(not(feature = "macro-source"))]
+#[cfg(not(feature = "regions"))]
 #[doc(hidden)]
 pub use pharmsol_macros::{analytical as __analytical_impl, ode as __ode_impl};
-#[cfg(feature = "macro-source")]
+#[cfg(feature = "regions")]
 #[doc(hidden)]
 pub use pharmsol_macros::{retained_analytical as __analytical_impl, retained_ode as __ode_impl};
 pub use std::collections::HashMap;
@@ -165,6 +165,11 @@ pub use std::collections::HashMap;
 /// Write `bolus[oral] * oral_scale` and `infusion[iv] * iv_scale` in the derivative
 /// RHS. The macro uses the existing simulator input vectors; no `routes` or `fa`
 /// field is needed. Use `lag` for delayed bolus inputs.
+///
+/// With the `regions` feature, the same declaration also supplies the equations
+/// for regional evaluation when the model uses supported expressions.
+/// The return type is still [ODE]. Unsupported Rust callbacks keep their native
+/// implementation and return `None` from `Equation::regional_source()`.
 ///
 /// # Fields
 ///
@@ -201,47 +206,6 @@ pub use std::collections::HashMap;
 macro_rules! ode {
     ($($body:tt)*) => {
         $crate::__ode_impl! { @pharmsol_crate($crate) $($body)* }
-    };
-}
-
-#[cfg(feature = "regions")]
-#[doc(hidden)]
-pub use pharmsol_macros::ode_with_source as __ode_with_source_impl;
-
-/// Define one native ODE and its corresponding pharmsol DSL source.
-///
-/// Accepts the straight-line arithmetic subset of [`ode!`]. Returns
-/// `(ODE, &'static str)`. Pass the second component to
-/// a source-based evaluator or retrieve the same source from the
-/// native equation via [`Equation::regional_source`]. Cloning or changing
-/// solver and cache settings preserves the source. Changing the model's
-/// dimensions or replacing its metadata clears it.
-///
-/// The macro sees the equations at compile time. It cannot recover arbitrary
-/// Rust functions or branches. No second declaration, JIT or derivative code
-/// is required.
-///
-/// ```
-/// use pharmsol::{ode_with_source, Equation};
-/// let (native, source) = ode_with_source! {
-///     name: "nonlinear",
-///     params: [v, vmax, km],
-///     states: [central],
-///     outputs: [cp],
-///     diffeq: |x, _t, dx| {
-///         let c = x[central] / v;
-///         dx[central] = infusion[iv] - vmax*c/(km+c);
-///     },
-///     out: |x, _t, y| { y[cp] = x[central] / v; },
-/// };
-/// assert!(source.contains("dx(central)"));
-/// assert_eq!(native.regional_source(), Some(source));
-/// ```
-#[cfg(feature = "regions")]
-#[macro_export]
-macro_rules! ode_with_source {
-    ($($body:tt)*) => {
-        $crate::__ode_with_source_impl! { @pharmsol_crate($crate) $($body)* }
     };
 }
 

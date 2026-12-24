@@ -31,19 +31,6 @@ pub fn ode(input: TokenStream) -> TokenStream {
     }
 }
 
-/// Single-source companion for the checked arithmetic subset of `ode!`.
-#[cfg(feature = "regions")]
-#[doc(hidden)]
-#[proc_macro]
-pub fn ode_with_source(input: TokenStream) -> TokenStream {
-    let input = source::closed_scope(input.into()).into();
-    let input = syn::parse_macro_input!(input as OdeInput);
-    match source::expand(input) {
-        Ok(tokens) => tokens.into(),
-        Err(error) => error.to_compile_error().into(),
-    }
-}
-
 /// Implementation macro behind `pharmsol::analytical!`. Call that instead: it
 /// forwards `$crate` so the expansion resolves from any crate.
 #[doc(hidden)]
@@ -61,15 +48,12 @@ pub fn analytical(input: TokenStream) -> TokenStream {
 #[doc(hidden)]
 #[proc_macro]
 pub fn retained_ode(input: TokenStream) -> TokenStream {
-    let input = syn::parse_macro_input!(input as OdeInput);
-    let krate = input.krate.clone();
-    let source = source::ordinary_ode(&input);
-    match (expand::ode::expand(input), source) {
-        (Ok(driver), Some(text)) => quote::quote! {
-            #krate::equation::ODE::__ode_with_source(|| (#driver, #text), ::core::option::Option::None).0
-        }.into(),
-        (Ok(driver), None) => driver.into(),
-        (Err(error), _) => error.to_compile_error().into(),
+    // A checked declaration generates both the native driver and its model
+    // source. On unsupported Rust, expand the original tokens unchanged.
+    let scoped = source::closed_scope(input.clone().into());
+    match syn::parse2(scoped).and_then(source::expand) {
+        Ok(tokens) => tokens.into(),
+        Err(_) => ode(input),
     }
 }
 

@@ -31,8 +31,6 @@ documentation = "https://lapkb.github.io/pharmsol/"
 default = []
 # Retain equation source and expose the resolved schedules used by model analysis.
 regions = ["pharmsol-macros/regions"]
-# Retain a checked subset of ordinary native macro declarations for regions.
-macro-source = ["regions"]
 dsl = [
     "dep:cranelift",
     "dep:cranelift-jit",
