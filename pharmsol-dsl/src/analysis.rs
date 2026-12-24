@@ -32,14 +32,11 @@ pub struct AnalyzedModel {
     pub routes: Vec<AnalyzedRoute>,
     pub derived: Vec<SymbolId>,
     pub outputs: Vec<SymbolId>,
-    pub particles: Option<usize>,
     pub analytical: Option<AnalyticalSpec>,
     pub derive: Option<AnalyzedStatementBlock>,
     pub dynamics: Option<AnalyzedStatementBlock>,
     pub outputs_block: AnalyzedStatementBlock,
     pub init: Option<AnalyzedStatementBlock>,
-    pub drift: Option<AnalyzedStatementBlock>,
-    pub diffusion: Option<AnalyzedStatementBlock>,
     pub span: Span,
 }
 
@@ -519,8 +516,6 @@ pub enum BlockContext {
     Dynamics,
     Outputs,
     Init,
-    Drift,
-    Diffusion,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -589,7 +584,6 @@ pub enum AnalyzedAssignTargetKind {
     Output(SymbolId),
     StateInit(AnalyzedStatePlace),
     Derivative(AnalyzedStatePlace),
-    Noise(AnalyzedStatePlace),
 }
 
 #[derive(Debug, Clone, PartialEq)]

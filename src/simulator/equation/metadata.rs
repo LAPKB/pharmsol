@@ -1,8 +1,7 @@
 //! Metadata builders and validated metadata views for handwritten models.
 //!
-//! Use this module when a handwritten [`crate::ODE`], [`crate::Analytical`], or
-//! [`crate::SDE`] model should expose the same public names that appear in data
-//! rows, subject builders, or parsed files.
+//! Use this module to give [`crate::ODE`] and [`crate::Analytical`] models
+//! the same public names that appear in data rows and subject builders.
 //!
 //! Metadata gives names to parameters, covariates, states, routes, and outputs.
 //! After validation, the execution layer can resolve public labels such as
@@ -61,14 +60,6 @@ pub enum ModelMetadataError {
     InfusionLagNotAllowed { route: String },
     #[error("infusion route `{route}` cannot declare bioavailability")]
     InfusionBioavailabilityNotAllowed { route: String },
-    #[error("{kind:?} metadata cannot declare particles")]
-    ParticlesNotAllowed { kind: ModelKind },
-    #[error("Sde metadata requires particles")]
-    MissingParticles,
-    #[error(
-        "metadata declares {declared} particle(s) but validation provided {fallback} fallback particle(s)"
-    )]
-    ParticleCountConflict { declared: usize, fallback: usize },
     #[error("{kind:?} metadata cannot declare an analytical function")]
     AnalyticalKernelNotAllowed { kind: ModelKind },
 }
@@ -117,7 +108,6 @@ pub struct ValidatedModelMetadata {
     routes: Vec<ValidatedRoute>,
     route_input_count: usize,
     outputs: Vec<Output>,
-    particles: Option<usize>,
     analytical: Option<AnalyticalKernel>,
 }
 
@@ -179,10 +169,6 @@ impl ValidatedModelMetadata {
     /// Declared output labels, e.g. for error messages.
     pub fn output_labels(&self) -> Vec<&str> {
         self.outputs.iter().map(Output::name).collect()
-    }
-
-    pub fn particles(&self) -> Option<usize> {
-        self.particles
     }
 
     pub fn analytical_kernel(&self) -> Option<AnalyticalKernel> {
@@ -359,8 +345,7 @@ impl ValidatedRoute {
 ///
 /// Use [`ModelMetadata`] to declare the public names that should be attached to
 /// a handwritten equation. After validation, the resulting metadata can be
-/// attached to handwritten [`crate::ODE`], [`crate::Analytical`], and
-/// [`crate::SDE`] models through their `with_metadata(...)` methods.
+/// attached to [`crate::ODE`] and [`crate::Analytical`] with `with_metadata(...)`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelMetadata {
     name: String,
@@ -370,7 +355,6 @@ pub struct ModelMetadata {
     states: Vec<State>,
     routes: Vec<Route>,
     outputs: Vec<Output>,
-    particles: Option<usize>,
     analytical: Option<AnalyticalKernel>,
 }
 
@@ -385,7 +369,6 @@ impl ModelMetadata {
             states: Vec::new(),
             routes: Vec::new(),
             outputs: Vec::new(),
-            particles: None,
             analytical: None,
         }
     }
@@ -450,12 +433,6 @@ impl ModelMetadata {
         self
     }
 
-    /// Set the particle count for stochastic models.
-    pub fn particles(mut self, particles: usize) -> Self {
-        self.particles = Some(particles);
-        self
-    }
-
     /// Set the analytical function identity for built-in analytical models.
     pub fn analytical_kernel(mut self, analytical: AnalyticalKernel) -> Self {
         self.analytical = Some(analytical);
@@ -497,11 +474,6 @@ impl ModelMetadata {
         &self.outputs
     }
 
-    /// Get the declared particle count.
-    pub fn particles_decl(&self) -> Option<usize> {
-        self.particles
-    }
-
     /// Get the declared analytical function identity.
     pub fn analytical_kernel_decl(&self) -> Option<AnalyticalKernel> {
         self.analytical
@@ -509,10 +481,9 @@ impl ModelMetadata {
 
     /// Validate this metadata using its declared kind.
     ///
-    /// Use this when the metadata itself already declares whether the model is
-    /// ODE, analytical, or SDE.
+    /// Use this when the metadata specifies an ODE or analytical model.
     pub fn validate(self) -> Result<ValidatedModelMetadata, ModelMetadataError> {
-        self.validate_internal(None, None)
+        self.validate_internal(None)
     }
 
     /// Validate this metadata for a specific model kind.
@@ -523,23 +494,12 @@ impl ModelMetadata {
         self,
         kind: ModelKind,
     ) -> Result<ValidatedModelMetadata, ModelMetadataError> {
-        self.validate_internal(Some(kind), None)
-    }
-
-    /// Validate this metadata for a specific model kind, using a fallback
-    /// particle count when the metadata itself does not declare one.
-    pub fn validate_for_with_particles(
-        self,
-        kind: ModelKind,
-        fallback_particles: usize,
-    ) -> Result<ValidatedModelMetadata, ModelMetadataError> {
-        self.validate_internal(Some(kind), Some(fallback_particles))
+        self.validate_internal(Some(kind))
     }
 
     fn validate_internal(
         self,
         requested_kind: Option<ModelKind>,
-        fallback_particles: Option<usize>,
     ) -> Result<ValidatedModelMetadata, ModelMetadataError> {
         let kind = resolve_kind(self.kind, requested_kind)?;
         validate_unique_names(&self.parameters, NameDomain::Parameter, Parameter::name)?;
@@ -548,8 +508,9 @@ impl ModelMetadata {
         validate_unique_route_names(&self.routes)?;
         validate_unique_names(&self.outputs, NameDomain::Output, Output::name)?;
 
-        let particles = resolve_particles(kind, self.particles, fallback_particles)?;
-        validate_kind_specific_fields(kind, self.analytical, particles)?;
+        if kind == ModelKind::Ode && self.analytical.is_some() {
+            return Err(ModelMetadataError::AnalyticalKernelNotAllowed { kind });
+        }
 
         let (routes, route_input_count) = validate_routes(self.routes, &self.states)?;
 
@@ -562,7 +523,6 @@ impl ModelMetadata {
             routes,
             route_input_count,
             outputs: self.outputs,
-            particles,
             analytical: self.analytical,
         })
     }
@@ -825,57 +785,6 @@ fn resolve_kind(
     }
 }
 
-fn resolve_particles(
-    kind: ModelKind,
-    declared_particles: Option<usize>,
-    fallback_particles: Option<usize>,
-) -> Result<Option<usize>, ModelMetadataError> {
-    let particles = match (declared_particles, fallback_particles) {
-        (Some(declared), Some(fallback)) if declared != fallback => {
-            return Err(ModelMetadataError::ParticleCountConflict { declared, fallback });
-        }
-        (Some(declared), _) => Some(declared),
-        (None, Some(fallback)) => Some(fallback),
-        (None, None) => None,
-    };
-
-    match kind {
-        ModelKind::Ode | ModelKind::Analytical if particles.is_some() => {
-            Err(ModelMetadataError::ParticlesNotAllowed { kind })
-        }
-        ModelKind::Sde if particles.is_none() => Err(ModelMetadataError::MissingParticles),
-        _ => Ok(particles),
-    }
-}
-
-fn validate_kind_specific_fields(
-    kind: ModelKind,
-    analytical: Option<AnalyticalKernel>,
-    particles: Option<usize>,
-) -> Result<(), ModelMetadataError> {
-    match kind {
-        ModelKind::Ode => {
-            if analytical.is_some() {
-                return Err(ModelMetadataError::AnalyticalKernelNotAllowed { kind });
-            }
-            if particles.is_some() {
-                return Err(ModelMetadataError::ParticlesNotAllowed { kind });
-            }
-        }
-        ModelKind::Analytical => {
-            if particles.is_some() {
-                return Err(ModelMetadataError::ParticlesNotAllowed { kind });
-            }
-        }
-        ModelKind::Sde => {
-            if analytical.is_some() {
-                return Err(ModelMetadataError::AnalyticalKernelNotAllowed { kind });
-            }
-        }
-    }
-    Ok(())
-}
-
 fn validate_unique_names<T>(
     values: &[T],
     domain: NameDomain,
@@ -1037,39 +946,6 @@ mod tests {
         assert_eq!(
             metadata.analytical_kernel_decl(),
             Some(AnalyticalKernel::OneCompartmentWithAbsorption)
-        );
-    }
-
-    #[test]
-    fn builds_sde_metadata_shape() {
-        let metadata = new("one_cmt_sde")
-            .kind(ModelKind::Sde)
-            .parameters(["ke", "sigma", "v"])
-            .covariates([Covariate::continuous("wt"), Covariate::locf("age")])
-            .states(["central"])
-            .outputs(["cp"])
-            .route(
-                Route::infusion("iv")
-                    .to_state("central")
-                    .inject_input_to_destination(),
-            )
-            .particles(128);
-
-        assert_eq!(metadata.kind_decl(), Some(ModelKind::Sde));
-        assert_eq!(metadata.covariates_decl()[0].name(), "wt");
-        assert_eq!(
-            metadata.covariates_decl()[0].interpolation(),
-            Some(CovariateInterpolation::Linear)
-        );
-        assert_eq!(metadata.covariates_decl()[1].name(), "age");
-        assert_eq!(
-            metadata.covariates_decl()[1].interpolation(),
-            Some(CovariateInterpolation::Locf)
-        );
-        assert_eq!(metadata.particles_decl(), Some(128));
-        assert_eq!(
-            metadata.routes_decl()[0].input_policy(),
-            Some(RouteInputPolicy::InjectToDestination)
         );
     }
 
@@ -1461,51 +1337,14 @@ mod tests {
             .states(["central"])
             .outputs(["cp"])
             .route(Route::infusion("iv").to_state("central"))
-            .validate_for(ModelKind::Sde)
+            .validate_for(ModelKind::Analytical)
             .expect_err("conflicting kinds must fail");
 
         assert_eq!(
             error,
             ModelMetadataError::ModelKindConflict {
                 declared: ModelKind::Ode,
-                requested: ModelKind::Sde,
-            }
-        );
-    }
-
-    #[test]
-    fn particles_are_rejected_for_ode_and_analytical() {
-        let ode_error = new("ode_particles")
-            .kind(ModelKind::Ode)
-            .parameters(["ke"])
-            .states(["central"])
-            .outputs(["cp"])
-            .route(Route::infusion("iv").to_state("central"))
-            .particles(64)
-            .validate()
-            .expect_err("ODE metadata cannot declare particles");
-
-        assert_eq!(
-            ode_error,
-            ModelMetadataError::ParticlesNotAllowed {
-                kind: ModelKind::Ode,
-            }
-        );
-
-        let analytical_error = new("analytical_particles")
-            .kind(ModelKind::Analytical)
-            .parameters(["ke"])
-            .states(["central"])
-            .outputs(["cp"])
-            .route(Route::infusion("iv").to_state("central"))
-            .particles(64)
-            .validate()
-            .expect_err("Analytical metadata cannot declare particles");
-
-        assert_eq!(
-            analytical_error,
-            ModelMetadataError::ParticlesNotAllowed {
-                kind: ModelKind::Analytical,
+                requested: ModelKind::Analytical,
             }
         );
     }
@@ -1526,51 +1365,6 @@ mod tests {
             error,
             ModelMetadataError::AnalyticalKernelNotAllowed {
                 kind: ModelKind::Ode,
-            }
-        );
-    }
-
-    #[test]
-    fn sde_requires_particles_or_a_fallback_count() {
-        let error = new("sde_missing_particles")
-            .kind(ModelKind::Sde)
-            .parameters(["ke", "sigma"])
-            .states(["central"])
-            .outputs(["cp"])
-            .route(Route::infusion("iv").to_state("central"))
-            .validate()
-            .expect_err("SDE metadata requires particles");
-
-        assert_eq!(error, ModelMetadataError::MissingParticles);
-
-        let validated = new("sde_fallback_particles")
-            .parameters(["ke", "sigma"])
-            .states(["central"])
-            .outputs(["cp"])
-            .route(Route::infusion("iv").to_state("central"))
-            .validate_for_with_particles(ModelKind::Sde, 128)
-            .expect("fallback particle count should satisfy SDE validation");
-
-        assert_eq!(validated.kind(), ModelKind::Sde);
-        assert_eq!(validated.particles(), Some(128));
-    }
-
-    #[test]
-    fn conflicting_particle_counts_fail_validation() {
-        let error = new("sde_particle_conflict")
-            .parameters(["ke", "sigma"])
-            .states(["central"])
-            .outputs(["cp"])
-            .route(Route::infusion("iv").to_state("central"))
-            .particles(64)
-            .validate_for_with_particles(ModelKind::Sde, 128)
-            .expect_err("mismatched particle counts must fail");
-
-        assert_eq!(
-            error,
-            ModelMetadataError::ParticleCountConflict {
-                declared: 64,
-                fallback: 128,
             }
         );
     }

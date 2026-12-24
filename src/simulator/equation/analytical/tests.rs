@@ -1,5 +1,5 @@
 use super::*;
-use crate::simulator::equation::{AttachMetadataError, ModelMetadataError};
+use crate::simulator::equation::AttachMetadataError;
 use crate::SubjectBuilderExt;
 use approx::assert_relative_eq;
 use diffsol::Vector;
@@ -333,27 +333,6 @@ fn handwritten_analytical_rejects_dimension_mismatches() {
             expected: 1,
             declared: 2,
         }
-    );
-}
-
-#[test]
-fn handwritten_analytical_rejects_particles_metadata() {
-    let error = simple_analytical()
-        .with_metadata(
-            super::super::metadata::new("invalid_particles")
-                .parameters(["ke"])
-                .states(["central"])
-                .outputs(["cp"])
-                .route(super::super::Route::infusion("iv").to_state("central"))
-                .particles(64),
-        )
-        .expect_err("analytical metadata must reject particles");
-
-    assert_eq!(
-        error,
-        AttachMetadataError::Validation(ModelMetadataError::ParticlesNotAllowed {
-            kind: ModelKind::Analytical,
-        })
     );
 }
 

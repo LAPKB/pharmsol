@@ -79,7 +79,6 @@ pub struct ExecutionMetadata {
     pub routes: Vec<ExecutionRoute>,
     pub derived: Vec<ExecutionSlot>,
     pub outputs: Vec<ExecutionSlot>,
-    pub particles: Option<usize>,
     pub analytical: Option<AnalyticalKernel>,
 }
 
@@ -192,8 +191,6 @@ pub enum ModelFunctionKind {
     Dynamics,
     Outputs,
     Init,
-    Drift,
-    Diffusion,
     RouteLag,
     RouteBioavailability,
     Analytical,
@@ -221,7 +218,6 @@ pub enum FunctionArgumentKind {
     Outputs,
     StateDerivatives,
     InitialState,
-    StateNoise,
     RouteLag,
     RouteBioavailability,
     AnalyticalState,
@@ -320,7 +316,6 @@ pub enum ExecutionTargetKind {
     Output(usize),
     StateInit(ExecutionStateRef),
     StateDerivative(ExecutionStateRef),
-    StateNoise(ExecutionStateRef),
     RouteLag(usize),
     RouteBioavailability(usize),
 }
@@ -690,7 +685,6 @@ impl<'a> ModelCompiler<'a> {
                 routes,
                 derived,
                 outputs,
-                particles: model.particles,
                 analytical: model
                     .analytical
                     .as_ref()
@@ -718,12 +712,6 @@ impl<'a> ModelCompiler<'a> {
         }
         if let Some(block) = &self.model.dynamics {
             functions.push(self.compile_statement_function(ModelFunctionKind::Dynamics, block)?);
-        }
-        if let Some(block) = &self.model.drift {
-            functions.push(self.compile_statement_function(ModelFunctionKind::Drift, block)?);
-        }
-        if let Some(block) = &self.model.diffusion {
-            functions.push(self.compile_statement_function(ModelFunctionKind::Diffusion, block)?);
         }
         if let Some(function) = self
             .compile_route_property_function(RoutePropertyKind::Lag, ModelFunctionKind::RouteLag)?
@@ -1118,9 +1106,6 @@ impl<'a> ModelCompiler<'a> {
             AnalyzedAssignTargetKind::Derivative(place) => {
                 ExecutionTargetKind::StateDerivative(self.compile_state_ref(place, locals)?)
             }
-            AnalyzedAssignTargetKind::Noise(place) => {
-                ExecutionTargetKind::StateNoise(self.compile_state_ref(place, locals)?)
-            }
         };
         Ok(ExecutionTarget { kind, span })
     }
@@ -1410,24 +1395,6 @@ fn signature_for(kind: ModelFunctionKind) -> FunctionSignature {
             arg(FunctionArgumentKind::Derived, Access::Input),
             arg(FunctionArgumentKind::InitialState, Access::Output),
         ],
-        ModelFunctionKind::Drift => vec![
-            arg(FunctionArgumentKind::Time, Access::Input),
-            arg(FunctionArgumentKind::States, Access::Input),
-            arg(FunctionArgumentKind::Parameters, Access::Input),
-            arg(FunctionArgumentKind::Covariates, Access::Input),
-            arg(FunctionArgumentKind::RouteInputs, Access::Input),
-            arg(FunctionArgumentKind::Derived, Access::Input),
-            arg(FunctionArgumentKind::StateDerivatives, Access::Output),
-        ],
-        ModelFunctionKind::Diffusion => vec![
-            arg(FunctionArgumentKind::Time, Access::Input),
-            arg(FunctionArgumentKind::States, Access::Input),
-            arg(FunctionArgumentKind::Parameters, Access::Input),
-            arg(FunctionArgumentKind::Covariates, Access::Input),
-            arg(FunctionArgumentKind::RouteInputs, Access::Input),
-            arg(FunctionArgumentKind::Derived, Access::Input),
-            arg(FunctionArgumentKind::StateNoise, Access::Output),
-        ],
         ModelFunctionKind::RouteLag => vec![
             arg(FunctionArgumentKind::Time, Access::Input),
             arg(FunctionArgumentKind::Parameters, Access::Input),
@@ -1552,7 +1519,7 @@ mod tests {
     #[test]
     fn compiles_structured_block_corpus_into_execution_models() {
         let execution = structured_block_execution();
-        assert_eq!(execution.models.len(), 4);
+        assert_eq!(execution.models.len(), 3);
 
         let ode = find_model(&execution, "one_cmt_oral_iv");
         assert_eq!(ode.layout.parameter_buffer.len, 5);
@@ -1766,40 +1733,6 @@ out(cp) = central / v ~ continuous()
         assert!(matches!(
             function.body,
             FunctionBody::AnalyticalBuiltin(AnalyticalKernel::OneCompartmentWithAbsorption)
-        ));
-    }
-
-    #[test]
-    fn sde_models_emit_runtime_functions_and_zero_filled_init() {
-        let execution = structured_block_execution();
-        let sde = find_model(&execution, "vanco_sde");
-        assert_eq!(sde.metadata.particles, Some(1000));
-        assert_eq!(
-            function_kinds(sde),
-            vec![
-                ModelFunctionKind::Init,
-                ModelFunctionKind::Drift,
-                ModelFunctionKind::Diffusion,
-                ModelFunctionKind::Outputs,
-            ]
-        );
-
-        let init = sde
-            .function(ModelFunctionKind::Init)
-            .expect("init function");
-        let FunctionBody::Statements(program) = &init.body else {
-            panic!("expected statement init function");
-        };
-        assert!(program.body.statements.len() > sde.metadata.states.len());
-        assert!(matches!(
-            program.body.statements[0].kind,
-            ExecutionStmtKind::Assign(ExecutionAssignStmt {
-                target: ExecutionTarget {
-                    kind: ExecutionTargetKind::StateInit(_),
-                    ..
-                },
-                ..
-            })
         ));
     }
 

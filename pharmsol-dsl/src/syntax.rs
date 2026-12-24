@@ -43,7 +43,6 @@ impl Ident {
 pub enum ModelKind {
     Ode,
     Analytical,
-    Sde,
 }
 
 impl ModelKind {
@@ -51,7 +50,6 @@ impl ModelKind {
         match self {
             ModelKind::Ode => "ode",
             ModelKind::Analytical => "analytical",
-            ModelKind::Sde => "sde",
         }
     }
 }
@@ -68,9 +66,6 @@ pub enum ModelItem {
     Outputs(StatementBlock),
     Analytical(AnalyticalBlock),
     Init(StatementBlock),
-    Drift(StatementBlock),
-    Diffusion(StatementBlock),
-    Particles(ParticlesDecl),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -155,12 +150,6 @@ pub struct StatementBlock {
 #[derive(Debug, Clone, PartialEq)]
 pub struct AnalyticalBlock {
     pub structure: Ident,
-    pub span: Span,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct ParticlesDecl {
-    pub value: Expr,
     pub span: Span,
 }
 
@@ -387,18 +376,6 @@ fn write_item(item: &ModelItem, out: &mut String, indent_level: usize) -> fmt::R
         ModelItem::Analytical(block) => write_analytical_block(block, out, indent_level),
         ModelItem::Init(block) => {
             write_statement_block("init", &block.statements, out, indent_level)
-        }
-        ModelItem::Drift(block) => {
-            write_statement_block("drift", &block.statements, out, indent_level)
-        }
-        ModelItem::Diffusion(block) => {
-            write_statement_block("diffusion", &block.statements, out, indent_level)
-        }
-        ModelItem::Particles(decl) => {
-            indent(out, indent_level);
-            write!(out, "particles ")?;
-            write_expr(&decl.value, out)?;
-            Ok(())
         }
     }
 }

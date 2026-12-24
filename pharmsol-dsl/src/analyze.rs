@@ -23,7 +23,6 @@ const RESERVED_NAMES: &[&str] = &[
     "lag",
     "linear",
     "locf",
-    "noise",
     RATE_FUNCTION_NAME,
     "t",
     "time",
@@ -317,24 +316,6 @@ impl<'a> Analyzer<'a> {
         } else {
             None
         };
-        let drift = if let Some(block) = sections.drift {
-            Some(self.analyze_statement_block(
-                block,
-                BlockContext::Drift,
-                available_derived.clone(),
-            )?)
-        } else {
-            None
-        };
-        let diffusion = if let Some(block) = sections.diffusion {
-            Some(self.analyze_statement_block(
-                block,
-                BlockContext::Diffusion,
-                available_derived.clone(),
-            )?)
-        } else {
-            None
-        };
         let outputs_block = self.analyze_statement_block(
             sections.outputs.expect("outputs checked above"),
             BlockContext::Outputs,
@@ -345,10 +326,7 @@ impl<'a> Analyzer<'a> {
             self.model.kind,
             ModelKindBlocks {
                 dynamics: dynamics.as_ref(),
-                drift: drift.as_ref(),
-                diffusion: diffusion.as_ref(),
                 analytical: sections.analytical,
-                particles: sections.particles,
                 has_routes: sections
                     .routes
                     .is_some_and(|block| !block.routes.is_empty()),
@@ -363,15 +341,6 @@ impl<'a> Analyzer<'a> {
         if let Some(result) = &dynamics {
             self.validate_state_coverage(result, &states, "dynamics")?;
         }
-        if let Some(result) = &drift {
-            self.validate_state_coverage(result, &states, "drift")?;
-        }
-
-        let particles = if let Some(decl) = sections.particles {
-            Some(self.expect_const_usize(&decl.value, "particles", true)?)
-        } else {
-            None
-        };
 
         let analytical = if let Some(block) = sections.analytical {
             let structure =
@@ -426,14 +395,11 @@ impl<'a> Analyzer<'a> {
             routes,
             derived,
             outputs,
-            particles,
             analytical,
             derive: derive_result.map(|result| result.block),
             dynamics: dynamics.map(|result| result.block),
             outputs_block: outputs_block.block,
             init: init.map(|result| result.block),
-            drift: drift.map(|result| result.block),
-            diffusion: diffusion.map(|result| result.block),
             span: model_span,
         })
     }
@@ -985,8 +951,7 @@ impl<'a> Analyzer<'a> {
                             env.definite_targets.insert(*symbol);
                         }
                         AnalyzedAssignTargetKind::StateInit(place)
-                        | AnalyzedAssignTargetKind::Derivative(place)
-                        | AnalyzedAssignTargetKind::Noise(place) => {
+                        | AnalyzedAssignTargetKind::Derivative(place) => {
                             touched_states.insert(place.state);
                         }
                     }
@@ -1123,15 +1088,11 @@ impl<'a> Analyzer<'a> {
             BlockContext::Init => {
                 AnalyzedAssignTargetKind::StateInit(self.analyze_runtime_state_place(target, env)?)
             }
-            BlockContext::Dynamics | BlockContext::Drift => {
+            BlockContext::Dynamics => {
                 let place = self.expect_call_state_target(target, "ddt")?;
                 AnalyzedAssignTargetKind::Derivative(
                     self.analyze_runtime_state_place_expr(&place, env)?,
                 )
-            }
-            BlockContext::Diffusion => {
-                let place = self.expect_call_state_target(target, "noise")?;
-                AnalyzedAssignTargetKind::Noise(self.analyze_runtime_state_place_expr(&place, env)?)
             }
         };
         Ok(AnalyzedAssignTarget {
@@ -2402,22 +2363,10 @@ impl<'a> Analyzer<'a> {
                         self.model.span,
                     ));
                 }
-                if blocks.drift.is_some() || blocks.diffusion.is_some() {
-                    return Err(AnalysisError::new(
-                        "ODE models cannot declare `drift` or `diffusion` blocks",
-                        self.model.span,
-                    ));
-                }
                 if blocks.analytical.is_some() {
                     return Err(AnalysisError::new(
                         "ODE models cannot declare an `analytical` block",
                         self.model.span,
-                    ));
-                }
-                if let Some(particles_decl) = blocks.particles {
-                    return Err(AnalysisError::new(
-                        "ODE models cannot declare `particles`",
-                        particles_decl.span,
                     ));
                 }
             }
@@ -2440,42 +2389,9 @@ impl<'a> Analyzer<'a> {
                          or `infusion(1) -> central`",
                     ));
                 }
-                if blocks.dynamics.is_some() || blocks.drift.is_some() || blocks.diffusion.is_some()
-                {
-                    return Err(AnalysisError::new(
-                        "analytical models cannot declare `dynamics`, `drift`, or `diffusion` blocks",
-                        self.model.span,
-                    ));
-                }
-                if let Some(particles_decl) = blocks.particles {
-                    return Err(AnalysisError::new(
-                        "analytical models cannot declare `particles`",
-                        particles_decl.span,
-                    ));
-                }
-            }
-            ModelKind::Sde => {
-                if blocks.drift.is_none() || blocks.diffusion.is_none() {
-                    return Err(AnalysisError::new(
-                        "SDE models require both `drift` and `diffusion` blocks",
-                        self.model.span,
-                    ));
-                }
                 if blocks.dynamics.is_some() {
                     return Err(AnalysisError::new(
-                        "SDE models cannot declare a `dynamics` block",
-                        self.model.span,
-                    ));
-                }
-                if blocks.analytical.is_some() {
-                    return Err(AnalysisError::new(
-                        "SDE models cannot declare an `analytical` block",
-                        self.model.span,
-                    ));
-                }
-                if blocks.particles.is_none() {
-                    return Err(AnalysisError::new(
-                        "SDE models require `particles`",
+                        "analytical models cannot declare `dynamics` blocks",
                         self.model.span,
                     ));
                 }
@@ -2726,10 +2642,7 @@ struct PendingSymbol {
 
 struct ModelKindBlocks<'a> {
     dynamics: Option<&'a BlockAnalysis>,
-    drift: Option<&'a BlockAnalysis>,
-    diffusion: Option<&'a BlockAnalysis>,
     analytical: Option<&'a syntax::AnalyticalBlock>,
-    particles: Option<&'a syntax::ParticlesDecl>,
     has_routes: bool,
     has_init: bool,
 }
@@ -2746,9 +2659,6 @@ struct ModelSections<'a> {
     outputs: Option<&'a syntax::StatementBlock>,
     analytical: Option<&'a syntax::AnalyticalBlock>,
     init: Option<&'a syntax::StatementBlock>,
-    drift: Option<&'a syntax::StatementBlock>,
-    diffusion: Option<&'a syntax::StatementBlock>,
-    particles: Option<&'a syntax::ParticlesDecl>,
 }
 
 impl<'a> ModelSections<'a> {
@@ -2784,13 +2694,6 @@ impl<'a> ModelSections<'a> {
                     set_once(&mut sections.analytical, block, "analytical")?
                 }
                 syntax::ModelItem::Init(block) => set_once(&mut sections.init, block, "init")?,
-                syntax::ModelItem::Drift(block) => set_once(&mut sections.drift, block, "drift")?,
-                syntax::ModelItem::Diffusion(block) => {
-                    set_once(&mut sections.diffusion, block, "diffusion")?
-                }
-                syntax::ModelItem::Particles(block) => {
-                    set_once(&mut sections.particles, block, "particles")?
-                }
             }
         }
         Ok(sections)
@@ -2901,11 +2804,6 @@ impl HasSpan for syntax::StatementBlock {
     }
 }
 impl HasSpan for syntax::AnalyticalBlock {
-    fn span(&self) -> Span {
-        self.span
-    }
-}
-impl HasSpan for syntax::ParticlesDecl {
     fn span(&self) -> Span {
         self.span
     }
@@ -3247,7 +3145,7 @@ mod tests {
         let module = parse_module(src).expect("structured-block fixture parses");
         let analyzed = analyze_module(&module).expect("structured-block fixture analyzes");
 
-        assert_eq!(analyzed.models.len(), 4);
+        assert_eq!(analyzed.models.len(), 3);
         let transit = &analyzed.models[1];
         assert_eq!(transit.kind, ModelKind::Ode);
         assert_eq!(transit.states[0].size, Some(4));
@@ -3258,11 +3156,6 @@ mod tests {
             analytical.analytical.as_ref().map(|value| value.structure),
             Some(AnalyticalKernel::OneCompartmentWithAbsorption)
         ));
-
-        let sde = &analyzed.models[3];
-        assert_eq!(sde.particles, Some(1000));
-        assert!(sde.drift.is_some());
-        assert!(sde.diffusion.is_some());
     }
 
     #[test]
@@ -4264,7 +4157,6 @@ model broken {
         lines.push(format!("routes:{}", join_routes(model)));
         lines.push(format!("derived:{}", join_names(model, &model.derived)));
         lines.push(format!("outputs:{}", join_names(model, &model.outputs)));
-        lines.push(format!("particles:{:?}", model.particles));
         lines.push(format!(
             "analytical:{:?}",
             model.analytical.as_ref().map(|value| value.structure)
@@ -4289,22 +4181,6 @@ model broken {
             "init:{}",
             model
                 .init
-                .as_ref()
-                .map(|block| block_signature(model, block))
-                .unwrap_or_default()
-        ));
-        lines.push(format!(
-            "drift:{}",
-            model
-                .drift
-                .as_ref()
-                .map(|block| block_signature(model, block))
-                .unwrap_or_default()
-        ));
-        lines.push(format!(
-            "diffusion:{}",
-            model
-                .diffusion
                 .as_ref()
                 .map(|block| block_signature(model, block))
                 .unwrap_or_default()
@@ -4459,9 +4335,6 @@ model broken {
             }
             AnalyzedAssignTargetKind::Derivative(place) => {
                 format!("ddt:{}", state_place_signature(model, place))
-            }
-            AnalyzedAssignTargetKind::Noise(place) => {
-                format!("noise:{}", state_place_signature(model, place))
             }
         }
     }

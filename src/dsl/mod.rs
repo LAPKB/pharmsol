@@ -91,9 +91,9 @@ pub use artifact::{
 };
 pub use jit::{
     compile_analytical_model_to_jit, compile_execution_artifact, compile_execution_model_to_jit,
-    compile_ode_model_to_jit, compile_sde_model_to_jit, JitCompileError,
+    compile_ode_model_to_jit, JitCompileError,
 };
-pub use model::{JitModel, JitWorkspace, RuntimeAnalyticalModel, RuntimeOdeModel, RuntimeSdeModel};
+pub use model::{JitModel, JitWorkspace, RuntimeAnalyticalModel, RuntimeOdeModel};
 pub use model_info::{
     RuntimeCovariateInfo, RuntimeModelInfo, RuntimeOutputInfo, RuntimeRouteInfo, RuntimeStateInfo,
 };

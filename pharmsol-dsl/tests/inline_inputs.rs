@@ -71,62 +71,12 @@ out(cp) = b[1]
 }
 
 #[test]
-fn sde_inline_inputs_infer_routes_and_bioavailability() {
-    let model = compile_model(
-        r#"
-kind = sde
-params = ka, ke, v, s, f
-states = depot, central
-particles = 16
-dx(depot) = -ka * depot + f * bolus(oral)
-dx(central) = ka * depot - ke * central + infusion(iv)
-noise(central) = s
-out(cp) = central / v
-"#,
-    )
-    .unwrap_or_else(|error| panic!("{error}"));
-    let routes: Vec<_> = model
-        .metadata
-        .routes
-        .iter()
-        .map(|route| {
-            (
-                route.name.as_str(),
-                route.kind,
-                route.destination.state_name.as_str(),
-                route.has_bioavailability,
-            )
-        })
-        .collect();
-    assert_eq!(
-        routes,
-        vec![
-            ("oral", Some(RouteKind::Bolus), "depot", true),
-            ("iv", Some(RouteKind::Infusion), "central", false),
-        ]
-    );
-}
-
-#[test]
-fn sde_route_declarations_are_rejected() {
-    let error = compile_model(
-        r#"
-kind = sde
-params = ke, s
-states = central
-particles = 4
-infusion(iv) -> central
-dx(central) = -ke * central
-noise(central) = s
-out(cp) = central
-"#,
-    )
-    .expect_err("SDE route declarations are removed")
-    .to_string();
-    assert!(
-        error.contains("SDE inputs belong in the derivative RHS"),
-        "{error}"
-    );
+fn stochastic_models_never_compile_as_odes() {
+    let ode = "params = ke\nstates = c\ndx(c) = -ke * c\nout(cp) = c\n";
+    for declaration in ["kind = sde", "particles = 16", "noise(c) = 0.1"] {
+        let src = format!("{declaration}\n{ode}");
+        assert!(compile_model(&src).is_err(), "{declaration}");
+    }
 }
 
 #[test]

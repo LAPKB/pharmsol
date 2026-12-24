@@ -1,7 +1,7 @@
 //! Cache mechanisms for [Equation](crate::Equation)s
 //!
 //! This module provides lightweight cache wrappers that can be embedded
-//! directly in equation structs ([`ODE`](crate::ODE), [`Analytical`](crate::Analytical), [`SDE`](crate::SDE)).
+//! directly in equation structs ([`ODE`](crate::ODE), [`Analytical`](crate::Analytical)).
 //! Each equation instance owns a cache by default; cloning the equation
 //! produces a shallow clone that shares the same cache data.
 //!
@@ -32,10 +32,6 @@ pub const DEFAULT_CACHE_SIZE: usize = 100_000;
 /// Cache key: (subject hash, parameters hash combined with solver settings)
 pub(crate) type PredictionKey = (u64, u64);
 
-/// Cache key for SDE: (subject hash combined with seed and particle count,
-/// parameters hash, visitor policy key)
-pub(crate) type SdeKey = (u64, u64, u64);
-
 /// Thread-safe bounded cache of simulation results.
 ///
 /// `Clone` produces a shallow clone that shares the same underlying cache data,
@@ -45,9 +41,6 @@ pub struct SimulationCache<K, V>(Arc<Cache<K, V>>);
 /// Subject predictions of [`ODE`](crate::ODE) and
 /// [`Analytical`](crate::simulator::equation::Analytical) models.
 pub type PredictionCache = SimulationCache<PredictionKey, Arc<SubjectPredictions>>;
-
-/// Scalar summaries of particle simulations of [`SDE`](crate::SDE) models.
-pub type ParticleSummaryCache = SimulationCache<SdeKey, f64>;
 
 impl<K: Eq + Hash + Clone, V: Clone> SimulationCache<K, V> {
     /// Create a cache with a given maximum number of entries.
@@ -184,68 +177,6 @@ mod tests {
         assert!(dbg.contains("SimulationCache"));
         assert!(dbg.contains("entry_count"));
     }
-
-    #[test]
-    fn sde_cache_miss_returns_none() {
-        let cache = ParticleSummaryCache::new(10);
-        assert!(cache.get(&(1, 2, 3)).is_none());
-    }
-
-    #[test]
-    fn sde_cache_hit_returns_value() {
-        let cache = ParticleSummaryCache::new(10);
-        let key: SdeKey = (10, 20, 30);
-        cache.insert(key, -42.5);
-        assert_eq!(cache.get(&key), Some(-42.5));
-    }
-
-    #[test]
-    fn sde_cache_entry_count() {
-        let cache = ParticleSummaryCache::new(10);
-        cache.insert((1, 1, 1), 0.0);
-        cache.insert((2, 2, 2), 1.0);
-        assert_eq!(cache.entry_count(), 2);
-    }
-
-    #[test]
-    fn sde_cache_invalidate_all_clears_entries() {
-        let cache = ParticleSummaryCache::new(10);
-        cache.insert((1, 1, 1), 0.0);
-        cache.insert((2, 2, 2), 1.0);
-        assert_eq!(cache.entry_count(), 2);
-
-        cache.invalidate_all();
-        assert_eq!(cache.entry_count(), 0);
-        assert!(cache.get(&(1, 1, 1)).is_none());
-    }
-
-    #[test]
-    fn sde_cache_overwrite_same_key() {
-        let cache = ParticleSummaryCache::new(10);
-        let key: SdeKey = (1, 1, 1);
-        cache.insert(key, 1.0);
-        cache.insert(key, 2.0);
-        assert_eq!(cache.entry_count(), 1);
-        assert_eq!(cache.get(&key), Some(2.0));
-    }
-
-    #[test]
-    fn sde_cache_clone_shares_data() {
-        let cache = ParticleSummaryCache::new(10);
-        cache.insert((1, 1, 1), 5.0);
-        let clone = cache.clone();
-        assert_eq!(clone.get(&(1, 1, 1)), Some(5.0));
-        clone.insert((2, 2, 2), 10.0);
-        assert_eq!(cache.get(&(2, 2, 2)), Some(10.0));
-    }
-
-    #[test]
-    fn sde_cache_debug_format() {
-        let cache = ParticleSummaryCache::new(10);
-        let dbg = format!("{:?}", cache);
-        assert!(dbg.contains("SimulationCache"));
-        assert!(dbg.contains("entry_count"));
-    }
 }
 
 #[cfg(test)]
@@ -254,7 +185,7 @@ mod get_or_try_insert_tests {
 
     #[test]
     fn emptied_cache_is_separate() {
-        let cache = ParticleSummaryCache::new(10);
+        let cache = SimulationCache::<_, f64>::new(10);
         cache.insert((1, 1, 1), 1.0);
         let emptied = cache.emptied();
         assert_eq!(emptied.entry_count(), 0);
@@ -264,7 +195,7 @@ mod get_or_try_insert_tests {
 
     #[test]
     fn computes_once_and_does_not_cache_errors() {
-        let cache = ParticleSummaryCache::new(10);
+        let cache = SimulationCache::<_, f64>::new(10);
         let failed: Result<f64, &str> = cache.get_or_try_insert((1, 1, 1), || Err("boom"));
         assert!(failed.is_err());
         assert_eq!(cache.entry_count(), 0);

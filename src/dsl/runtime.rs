@@ -55,15 +55,14 @@
 
 use std::fmt;
 
-use ndarray::Array2;
 use thiserror::Error;
 
 use super::jit::{compile_execution_model_to_jit, JitCompileError};
-use super::model::{RuntimeAnalyticalModel, RuntimeOdeModel, RuntimeSdeModel};
+use super::model::{RuntimeAnalyticalModel, RuntimeOdeModel};
 use super::model_info::RuntimeModelInfo;
 use crate::{
-    simulator::predictions::{Prediction, SubjectPredictions},
-    Equation, Parameters, PharmsolError, Subject, ValidatedModelMetadata,
+    simulator::predictions::SubjectPredictions, Equation, Parameters, PharmsolError, Subject,
+    ValidatedModelMetadata,
 };
 use pharmsol_dsl::{
     analyze_module, compile_analyzed_model, parse_module, AnalysisError, CompileError, Diagnostic,
@@ -71,41 +70,21 @@ use pharmsol_dsl::{
 };
 
 /// Backend-neutral prediction output from a compiled runtime model.
-///
-/// ODE and analytical models return subject predictions. SDE models return the
-/// particle matrix used by the stochastic workflow.
 #[derive(Clone, Debug)]
 pub enum RuntimePredictions {
     Subject(SubjectPredictions),
-    Particles(Array2<Prediction>),
 }
 
 impl RuntimePredictions {
     pub fn as_subject(&self) -> Option<&SubjectPredictions> {
         match self {
             Self::Subject(predictions) => Some(predictions),
-            Self::Particles(_) => None,
-        }
-    }
-
-    pub fn as_particles(&self) -> Option<&Array2<Prediction>> {
-        match self {
-            Self::Particles(predictions) => Some(predictions),
-            Self::Subject(_) => None,
         }
     }
 
     pub fn into_subject(self) -> Option<SubjectPredictions> {
         match self {
             Self::Subject(predictions) => Some(predictions),
-            Self::Particles(_) => None,
-        }
-    }
-
-    pub fn into_particles(self) -> Option<Array2<Prediction>> {
-        match self {
-            Self::Particles(predictions) => Some(predictions),
-            Self::Subject(_) => None,
         }
     }
 }
@@ -113,12 +92,11 @@ impl RuntimePredictions {
 /// Executable runtime model returned by the compile entrypoints.
 ///
 /// This type hides the model kind and keeps the prediction entrypoint the
-/// same across ODE, analytical, and SDE models.
+/// same across ODE and analytical models.
 #[derive(Clone, Debug)]
 pub enum CompiledRuntimeModel {
     Ode(RuntimeOdeModel),
     Analytical(RuntimeAnalyticalModel),
-    Sde(RuntimeSdeModel),
 }
 
 impl CompiledRuntimeModel {
@@ -126,7 +104,6 @@ impl CompiledRuntimeModel {
         match self {
             Self::Ode(model) => model.info(),
             Self::Analytical(model) => model.info(),
-            Self::Sde(model) => model.info(),
         }
     }
 
@@ -138,7 +115,6 @@ impl CompiledRuntimeModel {
         match self {
             Self::Ode(model) => model.metadata(),
             Self::Analytical(model) => model.metadata(),
-            Self::Sde(model) => model.metadata(),
         }
     }
 
@@ -152,7 +128,6 @@ impl CompiledRuntimeModel {
             Self::Analytical(model) => {
                 RuntimePredictions::Subject(model.predict(subject, parameters)?)
             }
-            Self::Sde(model) => RuntimePredictions::Particles(model.predict(subject, parameters)?),
         })
     }
 }
@@ -265,7 +240,6 @@ pub fn compile_module_source_to_runtime(
         match &mut compiled {
             CompiledRuntimeModel::Ode(model) => model.retain_dsl_source(source),
             CompiledRuntimeModel::Analytical(model) => model.retain_dsl_source(source),
-            CompiledRuntimeModel::Sde(_) => {}
         }
         return Ok(compiled);
     }
@@ -295,7 +269,7 @@ pub fn compile_execution_model_to_runtime(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dsl::compile_sde_model_to_jit;
+    use crate::dsl::compile_analytical_model_to_jit;
     use crate::test_fixtures::STRUCTURED_BLOCK_CORPUS;
     use crate::PharmsolError;
     use crate::SubjectBuilderExt;
@@ -505,7 +479,6 @@ out(cp) = central / v
                     CompiledRuntimeModel::Analytical(model) => {
                         assert_eq!(model.regional_source(), None)
                     }
-                    _ => panic!("expected a deterministic model"),
                 }
             }
         }
@@ -891,8 +864,8 @@ out(cp) = central / v
         let source = corpus_source();
         let model = corpus_model("one_cmt_oral_iv");
         let error = RuntimeError::from(
-            compile_sde_model_to_jit(&model)
-                .expect_err("ODE model should not compile through the SDE JIT entrypoint")
+            compile_analytical_model_to_jit(&model)
+                .expect_err("ODE model should not compile through the analytical JIT entrypoint")
                 .with_source(source),
         );
 
@@ -901,13 +874,13 @@ out(cp) = central / v
             .expect("runtime should expose jit diagnostic");
         assert_eq!(diagnostic.phase, DiagnosticPhase::Backend);
         assert_eq!(diagnostic.code, DSL_BACKEND_GENERIC);
-        assert!(diagnostic.message.contains("not an SDE model"));
+        assert!(diagnostic.message.contains("not an analytical model"));
 
         let rendered = error
             .render_diagnostic(source)
             .expect("rendered backend diagnostic");
         assert!(rendered.contains("error[DSL4000]"), "{}", rendered);
-        assert!(rendered.contains("not an SDE model"), "{}", rendered);
+        assert!(rendered.contains("not an analytical model"), "{}", rendered);
 
         let report = error
             .diagnostic_report("model.dsl")

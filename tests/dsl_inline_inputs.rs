@@ -1,8 +1,7 @@
 #![cfg(feature = "dsl")]
 
 //! The Pmetrics `b[n]` / `rateiv[n]` spellings must simulate exactly like
-//! `bolus[n]` / `infusion[n]`. Inline SDE inputs are checked against
-//! handwritten models in `authoring_parity_corpus.rs`.
+//! `bolus[n]` / `infusion[n]`.
 
 use pharmsol::dsl::{self, RuntimePredictions};
 use pharmsol::prelude::*;
@@ -58,27 +57,10 @@ fn predictions(
 ) -> Vec<f64> {
     let parameters =
         Parameters::with_model(model, parameters.iter().copied()).expect("valid named parameters");
-    match model
+    let RuntimePredictions::Subject(rows) = model
         .predict(subject, &parameters)
-        .expect("model should simulate")
-    {
-        RuntimePredictions::Subject(predictions) => predictions
-            .predictions()
-            .iter()
-            .map(|prediction| prediction.prediction())
-            .collect(),
-        RuntimePredictions::Particles(particles) => particles
-            .columns()
-            .into_iter()
-            .map(|column| {
-                column
-                    .iter()
-                    .map(|prediction| prediction.prediction())
-                    .sum::<f64>()
-                    / column.len() as f64
-            })
-            .collect(),
-    }
+        .expect("model should simulate");
+    rows.flat_predictions()
 }
 
 fn assert_same(left: &[f64], right: &[f64]) {

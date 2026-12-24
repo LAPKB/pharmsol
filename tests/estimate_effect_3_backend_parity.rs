@@ -27,9 +27,7 @@ fn prediction(
     parameters: &Parameters,
 ) -> Result<f64, Box<dyn std::error::Error>> {
     let predictions = model.predict(&subject(), parameters)?;
-    let predictions = predictions
-        .into_subject()
-        .ok_or_else(|| std::io::Error::other("ODE runtime returned particle predictions"))?;
+    let pharmsol::dsl::RuntimePredictions::Subject(predictions) = predictions;
     Ok(predictions.predictions()[0].prediction())
 }
 

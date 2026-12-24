@@ -3,7 +3,7 @@
 //! You can use it to:
 //!
 //! - build PK/PD datasets from dose and observation events
-//! - simulate analytical, ODE, and SDE models
+//! - simulate analytical and ODE models
 //! - run non-compartmental analysis (NCA)
 //! - compile and run models from the pharmsol DSL when the DSL features are enabled
 //!
@@ -66,7 +66,7 @@
 //! | Task | Start Here | Notes |
 //! | --- | --- | --- |
 //! | Build subject data | [`data`] or [`prelude`] | Best when you already know dose times, labels, and observations. |
-//! | Simulate a model written in Rust | [`simulator`] or [`prelude`] | Supports analytical, ODE, and SDE models. |
+//! | Simulate a model written in Rust | [`simulator`] or [`prelude`] | Supports analytical and ODE models. |
 //! | Run NCA | [`nca`] or [`prelude`] | Reuses the same `Subject`, `Occasion`, and `Data` types. |
 //! | Use optimization helpers | [`optimize`] | Intended for advanced workflows. |
 //! | Parse or compile DSL source | `pharmsol::dsl` | Requires the `dsl` feature. |
@@ -99,11 +99,11 @@
 //!
 //! - Start with [`prelude`] if you want one import for the common workflow.
 //! - Open [`data`] if you need to construct subjects or parse input files.
-//! - Open [`simulator`] if you need predictions from analytical, ODE, or SDE models.
+//! - Open [`simulator`] if you need predictions from analytical or ODE models.
 //! - Open [`nca`] if you need exposure and terminal metrics.
 //! - Use `pharmsol::dsl` if the model comes from source text instead of Rust code.
 
-// Lets `ode!`, `analytical!`, and `sde!` expand to `::pharmsol::…` inside this crate too.
+// Lets `ode!` and `analytical!` expand to `::pharmsol::…` inside this crate too.
 extern crate self as pharmsol;
 
 pub mod data;
@@ -142,15 +142,13 @@ pub use crate::simulator::equation::{
     self,
     ode::{ExplicitRkTableau, OdeSolver, SdirkTableau},
     Analytical, AnalyticalKernel, Cache, Equation, ModelKind, ModelMetadata, ModelMetadataError,
-    NameDomain, ParticleAction, PredictionVisitor, Predictions, RouteInputPolicy, RouteKind,
-    ValidatedModelMetadata, ODE, SDE,
+    NameDomain, PredictionVisitor, Predictions, RouteInputPolicy, RouteKind,
+    ValidatedModelMetadata, ODE,
 };
 pub use error::PharmsolError;
 pub use nalgebra::dmatrix;
 pub use parameters::{ParameterError, ParameterOrder, Parameters};
 pub use pharmsol_dsl::effect50;
-#[doc(hidden)]
-pub use pharmsol_macros::sde as __sde_impl;
 #[cfg(not(feature = "macro-source"))]
 #[doc(hidden)]
 pub use pharmsol_macros::{analytical as __analytical_impl, ode as __ode_impl};
@@ -294,59 +292,6 @@ macro_rules! analytical {
     };
 }
 
-/// Define an SDE (stochastic differential equation) model.
-///
-/// Builds a particle‑based stochastic model with a drift term, a diffusion
-/// term, and a configurable number of particles. The macro generates an `SDE`
-/// value with full metadata.
-///
-/// # Fields
-///
-/// | Field | Required | Description |
-/// |-------|----------|-------------|
-/// | `name` | yes | Model name |
-/// | `params` | yes | Parameter identifiers |
-/// | `covariates` | no | Covariate identifiers |
-/// | `states` | yes | State identifiers |
-/// | `outputs` | yes | Output identifiers |
-/// | `particles` | yes | Number of particles for the simulation |
-/// | `routes` | no | Route declarations |
-/// | `drift` | yes | Closure `\|x, p, t, dx, cov\| { … }` for the deterministic drift |
-/// | `diffusion` | yes | Closure `\|p, sigma\| { … }` setting per‑state diffusion coefficients |
-/// | `lag` | no | Lag‑time closure |
-/// | `fa` | no | Bioavailability closure |
-/// | `init` | no | Initial‑state closure |
-/// | `out` | yes | Output mapping closure |
-/// | `crate` | no | Escape hatch to override the resolved `pharmsol` path |
-///
-/// # Example
-///
-/// ```ignore
-/// let model = sde! {
-///     name: "one_cmt_sde",
-///     params: [ke, sigma_ke, v],
-///     states: [central],
-///     outputs: [cp],
-///     particles: 16,
-///     routes: [infusion(iv) -> central],
-///     drift: |x, _p, _t, dx, _cov| {
-///         dx[central] = -ke * x[central];
-///     },
-///     diffusion: |_p, sigma| {
-///         sigma[central] = sigma_ke;
-///     },
-///     out: |x, _p, _t, _cov, y| {
-///         y[cp] = x[central] / v;
-///     },
-/// };
-/// ```
-#[macro_export]
-macro_rules! sde {
-    ($($body:tt)*) => {
-        $crate::__sde_impl! { @pharmsol_crate($crate) $($body)* }
-    };
-}
-
 #[doc(hidden)]
 pub mod __macro_support {
     pub fn vector_from_values(values: Vec<f64>) -> crate::simulator::V {
@@ -412,20 +357,20 @@ pub mod prelude {
     // Simulator submodule for organized access to simulation types.
     pub mod simulator {
         pub use crate::simulator::{
-            cache::{self, ParticleSummaryCache, PredictionCache, DEFAULT_CACHE_SIZE},
+            cache::{self, PredictionCache, DEFAULT_CACHE_SIZE},
             equation,
-            equation::{Equation, ParticleAction, PredictionVisitor},
+            equation::{Equation, PredictionVisitor},
             predictions::{PopulationPredictions, Prediction, SubjectPredictions},
         };
     }
 
     // Direct simulator re-exports for convenience
     pub use crate::simulator::{
-        cache::{ParticleSummaryCache, PredictionCache, DEFAULT_CACHE_SIZE},
+        cache::{PredictionCache, DEFAULT_CACHE_SIZE},
         equation::{
             self,
             ode::{ExplicitRkTableau, OdeSolver, SdirkTableau},
-            Equation, ParticleAction, PredictionVisitor,
+            Equation, PredictionVisitor,
         },
         predictions::{Prediction, SubjectPredictions},
     };
@@ -461,8 +406,6 @@ pub mod prelude {
     pub use crate::lag;
     #[doc(inline)]
     pub use crate::ode;
-    #[doc(inline)]
-    pub use crate::sde;
 }
 
 #[macro_export]

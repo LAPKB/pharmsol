@@ -333,7 +333,6 @@ mod tests {
             output_len: 0,
             route_len: 0,
             analytical: None,
-            particles: None,
         };
 
         let plan = ParameterOrderPlan::from_runtime_info(&info, ["ke", "ka"]).unwrap();

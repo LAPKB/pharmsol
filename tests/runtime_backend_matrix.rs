@@ -48,13 +48,4 @@ mod tests {
 
         Ok(())
     }
-
-    #[test]
-    fn sde_runtime_backend_matrix_matches_reference_predictions(
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        let jit = corpus::compile_runtime_jit_model(CorpusCase::Sde)?;
-        corpus::assert_runtime_model_matches_reference(CorpusCase::Sde, "runtime-jit", &jit)?;
-
-        Ok(())
-    }
 }

@@ -104,8 +104,6 @@ pub struct RuntimeExecutionArtifact {
     pub dynamics: Option<CompiledModelFunction>,
     pub outputs: CompiledModelFunction,
     pub init: Option<CompiledModelFunction>,
-    pub drift: Option<CompiledModelFunction>,
-    pub diffusion: Option<CompiledModelFunction>,
     pub route_lag: Option<CompiledModelFunction>,
     pub route_bioavailability: Option<CompiledModelFunction>,
     _owner: RuntimeArtifactOwner,
@@ -122,8 +120,6 @@ impl std::fmt::Debug for RuntimeExecutionArtifact {
             .field("dynamics", &self.dynamics.map(|ptr| ptr as *const ()))
             .field("outputs", &(self.outputs as *const ()))
             .field("init", &self.init.map(|ptr| ptr as *const ()))
-            .field("drift", &self.drift.map(|ptr| ptr as *const ()))
-            .field("diffusion", &self.diffusion.map(|ptr| ptr as *const ()))
             .field("route_lag", &self.route_lag.map(|ptr| ptr as *const ()))
             .field(
                 "route_bioavailability",
@@ -141,8 +137,6 @@ impl RuntimeExecutionArtifact {
         dynamics: Option<CompiledModelFunction>,
         outputs: CompiledModelFunction,
         init: Option<CompiledModelFunction>,
-        drift: Option<CompiledModelFunction>,
-        diffusion: Option<CompiledModelFunction>,
         route_lag: Option<CompiledModelFunction>,
         route_bioavailability: Option<CompiledModelFunction>,
         module: JITModule,
@@ -153,8 +147,6 @@ impl RuntimeExecutionArtifact {
             dynamics,
             outputs,
             init,
-            drift,
-            diffusion,
             route_lag,
             route_bioavailability,
             _owner: RuntimeArtifactOwner::Jit(Box::new(module)),
@@ -169,8 +161,6 @@ impl RuntimeArtifact for RuntimeExecutionArtifact {
             ModelFunctionKind::Dynamics => self.dynamics.is_some(),
             ModelFunctionKind::Outputs => true,
             ModelFunctionKind::Init => self.init.is_some(),
-            ModelFunctionKind::Drift => self.drift.is_some(),
-            ModelFunctionKind::Diffusion => self.diffusion.is_some(),
             ModelFunctionKind::RouteLag => self.route_lag.is_some(),
             ModelFunctionKind::RouteBioavailability => self.route_bioavailability.is_some(),
             ModelFunctionKind::Analytical => false,
@@ -193,8 +183,6 @@ impl RuntimeArtifact for RuntimeExecutionArtifact {
             ModelFunctionKind::Dynamics => self.dynamics,
             ModelFunctionKind::Outputs => Some(self.outputs),
             ModelFunctionKind::Init => self.init,
-            ModelFunctionKind::Drift => self.drift,
-            ModelFunctionKind::Diffusion => self.diffusion,
             ModelFunctionKind::RouteLag => self.route_lag,
             ModelFunctionKind::RouteBioavailability => self.route_bioavailability,
             ModelFunctionKind::Analytical => None,

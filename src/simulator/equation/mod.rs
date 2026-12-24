@@ -1,11 +1,11 @@
 //! Equation families and their shared simulation interfaces.
 //!
-//! This module is the public home for the [`ODE`], [`Analytical`], and [`SDE`]
+//! This module is the public home for the [`ODE`] and [`Analytical`]
 //! families, the shared [`Equation`] trait, and the metadata types that attach
 //! public names to parameters, states, routes, and outputs.
 //!
 //! Use this module when you want to:
-//! - choose between deterministic ODE, analytical, and stochastic SDE models
+//! - choose between ODE and analytical models
 //! - attach metadata so dataset labels such as `"iv"` and `"cp"` resolve by
 //!   name instead of by dense numeric index
 //! - work with prediction and visitor APIs across equation families
@@ -14,17 +14,15 @@
 //!
 //! - [`ODE`] for deterministic models that must be numerically integrated.
 //! - [`Analytical`] for supported closed-form models.
-//! - [`SDE`] for stochastic models that use particles.
 //!
 //! # Models And Drivers
 //!
 //! Each family is a driver that advances a model through a subject's events
 //! and caches the results. The model supplies the functions it evaluates: the
 //! shared [`Model`] trait (initial state, doses, lag, bioavailability,
-//! outputs) plus one family trait ([`OdeModel`], [`AnalyticalModel`],
-//! [`SdeModel`]).
+//! outputs) plus [`OdeModel`] or [`AnalyticalModel`].
 //!
-//! Handwritten models ([`NativeOde`], [`NativeAnalytical`], [`NativeSde`]) are
+//! Handwritten models ([`NativeOde`] and [`NativeAnalytical`]) are
 //! the default, so `ODE::new(...)` works as before. Models compiled from the
 //! DSL use the same drivers with a `JitModel`.
 //!
@@ -64,13 +62,11 @@ pub mod metadata;
 pub mod model;
 pub mod ode;
 pub(crate) mod schedule;
-pub mod sde;
 pub use analytical::*;
 pub use metadata::*;
 pub use model::{AttachMetadataError, Model};
 pub use ode::*;
 pub use pharmsol_dsl::{AnalyticalKernel, ModelKind};
-pub use sde::*;
 
 use super::predictions::Prediction;
 use crate::{PharmsolError, Subject};
@@ -99,27 +95,11 @@ impl RegionalSource {
 /// Prediction container returned by an [`Equation`].
 pub trait Predictions {
     /// Get all predictions as a vector.
-    ///
-    /// Particle containers return the mean prediction across particles.
     fn get_predictions(&self) -> Vec<Prediction>;
-}
-
-/// What the simulator should do after presenting one cloud of particles.
-#[derive(Debug)]
-pub enum ParticleAction {
-    /// Keep every particle and consume no resampling draw.
-    Skip,
-    /// Resample using one nonnegative weight per particle, in the supplied order.
-    /// The sum must be positive and finite. The simulator normalizes the weights.
-    Resample(Vec<f64>),
-    /// Finish the entire subject immediately, including any remaining occasions.
-    Stop,
 }
 
 /// Consume simulation output without copying a cached trajectory.
 ///
-/// Deterministic models call [Self::trajectory] once. A particle model calls
-/// [Self::particles] at each observation, before advancing to the next event.
 /// A visitor may accumulate its own result. Callbacks run on the calling thread.
 pub trait PredictionVisitor {
     /// Errors from either the simulator or the visitor.
@@ -127,11 +107,6 @@ pub trait PredictionVisitor {
 
     /// All predictions for one subject, in simulation order.
     fn trajectory(&mut self, predictions: &[Prediction]) -> Result<(), Self::Error>;
-
-    /// One prediction per particle at a single observation.
-    fn particles(&mut self, _predictions: &[Prediction]) -> Result<ParticleAction, Self::Error> {
-        Err(PharmsolError::OtherError("visitor does not support particle models".into()).into())
-    }
 }
 
 /// Trait for enabling prediction caching on equation types.
@@ -184,9 +159,8 @@ pub trait Cache: Sized {
 
 /// A model that can be simulated against subject data.
 ///
-/// [`Equation`] is the shared interface of the [`ODE`], [`Analytical`], and
-/// [`SDE`] families, whether their model functions are handwritten closures or
-/// compiled from the DSL.
+/// [`Equation`] is shared by [`ODE`] and [`Analytical`] models, whether
+/// written in Rust or compiled from the DSL.
 ///
 /// Subject data enters this layer through public labels on dose and observation
 /// events. If the equation carries metadata, those labels are resolved by exact
@@ -197,8 +171,7 @@ pub trait Cache: Sized {
 /// [`Parameters`](crate::Parameters) dereferences to a slice, so
 /// `&parameters` can be passed directly.
 pub trait Equation: Clone + Send + Sync + 'static {
-    /// Prediction container: [`SubjectPredictions`](crate::prelude::simulator::SubjectPredictions)
-    /// for deterministic models, a particle matrix for [`SDE`].
+    /// Predictions for one subject.
     type P: Predictions;
 
     /// Validated metadata attached to this equation, if any.
@@ -228,65 +201,26 @@ pub trait Equation: Clone + Send + Sync + 'static {
     fn predict(&self, subject: &Subject, parameters: &[f64]) -> Result<Self::P, PharmsolError>;
 
     /// Deliver predictions to a visitor, including on cache hits.
-    ///
-    /// The default adapts an existing deterministic equation. Implementations
-    /// that propagate particles must override this method to visit each cloud
-    /// before resampling. A mean trajectory loses this information.
     fn visit_predictions<T: PredictionVisitor>(
         &self,
         subject: &Subject,
         parameters: &[f64],
         visitor: &mut T,
     ) -> Result<(), T::Error> {
-        check_trajectory_visitor(self)?;
         visitor.trajectory(&self.predict(subject, parameters)?.get_predictions())
     }
 
-    /// Reuse a pure scalar summary of a seeded particle simulation.
-    ///
-    /// The caller's key must identify both the policy and all its settings.
-    /// The simulator supplies the subject, parameters, seed and particle count.
-    /// Errors are never stored. Deterministic models already cache trajectories
-    /// and simply run the closure. Use [Self::visit_predictions] directly for
-    /// visitors with side effects, which must run on every call.
-    #[inline]
-    fn cached_particle_summary<E>(
-        &self,
-        _subject: &Subject,
-        _parameters: &[f64],
-        _policy_key: u64,
-        compute: impl FnOnce() -> Result<f64, E>,
-    ) -> Result<f64, E> {
-        compute()
-    }
-
     /// Return the trajectory while also passing it to a visitor.
-    /// For an SDE, the result records the particle cloud before each
-    /// resampling decision. The visitor controls subsequent propagation.
     fn predict_with<T: PredictionVisitor>(
         &self,
         subject: &Subject,
         parameters: &[f64],
         visitor: &mut T,
     ) -> Result<Self::P, T::Error> {
-        check_trajectory_visitor(self)?;
         let predictions = self.predict(subject, parameters)?;
         visitor.trajectory(&predictions.get_predictions())?;
         Ok(predictions)
     }
-}
-
-fn check_trajectory_visitor<E: Equation>(equation: &E) -> Result<(), PharmsolError> {
-    if equation
-        .metadata()
-        .is_some_and(|m| m.kind() == ModelKind::Sde)
-        || std::any::TypeId::of::<E::P>() == std::any::TypeId::of::<ndarray::Array2<Prediction>>()
-    {
-        return Err(PharmsolError::OtherError(
-            "a particle equation must implement the requested particle visitor method".into(),
-        ));
-    }
-    Ok(())
 }
 
 /// Hash the parameter vector together with settings that affect the result.

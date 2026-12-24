@@ -4,7 +4,6 @@
 //! Numeric labels have no relationship to declaration order and are never
 //! aliased to `input_<n>` / `outeq_<n>` or resolved by position.
 
-use approx::assert_relative_eq;
 use pharmsol::prelude::*;
 use pharmsol::{PharmsolError, Predictions};
 
@@ -240,84 +239,6 @@ fn analytical_macro_numeric_labels_match_named_labels() {
     let numeric_values = prediction_values(&numeric_predictions);
     assert!(numeric_values.iter().all(|value| *value > 0.0));
     assert_eq!(numeric_values, prediction_values(&named_predictions));
-}
-
-#[test]
-fn sde_macro_numeric_labels_match_named_labels() {
-    // Zero diffusion keeps the particles deterministic.
-    let numeric = sde! {
-        name: "numeric_sde",
-        params: [ka, ke, v],
-        states: [gut, central],
-        outputs: [2, 10],
-        particles: 4,
-        routes: [
-            bolus(1) -> gut,
-            infusion(10) -> central,
-        ],
-        drift: |x, _t, dx| {
-            dx[gut] = -ka * x[gut];
-            dx[central] = ka * x[gut] - ke * x[central];
-        },
-        diffusion: |sigma| {
-            sigma[gut] = 0.0;
-            sigma[central] = 0.0;
-        },
-        out: |x, _t, y| {
-            y[2] = x[central] / v;
-            y[10] = x[central];
-        },
-    };
-    let named = sde! {
-        name: "named_sde",
-        params: [ka, ke, v],
-        states: [gut, central],
-        outputs: [cp, amount],
-        particles: 4,
-        routes: [
-            bolus(oral) -> gut,
-            infusion(iv) -> central,
-        ],
-        drift: |x, _t, dx| {
-            dx[gut] = -ka * x[gut];
-            dx[central] = ka * x[gut] - ke * x[central];
-        },
-        diffusion: |sigma| {
-            sigma[gut] = 0.0;
-            sigma[central] = 0.0;
-        },
-        out: |x, _t, y| {
-            y[cp] = x[central] / v;
-            y[amount] = x[central];
-        },
-    };
-
-    let metadata = numeric.metadata().expect("macro attaches metadata");
-    assert_eq!(metadata.route_labels(), vec!["1", "10"]);
-    assert_eq!(metadata.output_labels(), vec!["2", "10"]);
-
-    let values = [("ka", 1.0), ("ke", 0.2), ("v", 10.0)];
-    let numeric_predictions = numeric
-        .predict(
-            &numeric_subject(),
-            &Parameters::with_model(&numeric, values).unwrap(),
-        )
-        .expect("numeric labels simulate");
-    let named_predictions = named
-        .predict(
-            &named_subject(),
-            &Parameters::with_model(&named, values).unwrap(),
-        )
-        .expect("named labels simulate");
-
-    let numeric_values = prediction_values(&numeric_predictions);
-    assert!(numeric_values.iter().all(|value| *value > 0.0));
-    for (numeric, named) in numeric_values
-        .iter()
-        .zip(prediction_values(&named_predictions))
-    {
-        assert_relative_eq!(*numeric, named, max_relative = 1e-10);
-    }
 }
 
 #[test]

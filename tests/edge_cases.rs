@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use pharmsol::prelude::*;
-use pharmsol::{equation, Analytical, Cache, Censor, Predictions, ODE, SDE};
+use pharmsol::{equation, Analytical, Cache, Censor, ODE};
 
 fn ode() -> ODE {
     ODE::new(
@@ -39,28 +39,6 @@ fn analytical(ndrugs: usize) -> Analytical {
     .with_nout(1)
 }
 
-/// Diffusion `sigma` is the third parameter.
-fn sde(nparticles: usize) -> SDE {
-    SDE::new(
-        |x, p, _t, dx, r, _c| {
-            dx[0] = -p[0] * x[0] + r[0];
-        },
-        |p, d| {
-            d[0] = p[2];
-        },
-        |_p, _t, _c| HashMap::new(),
-        |_p, _t, _c| HashMap::new(),
-        |_p, _t, _c, _x| {},
-        |x, p, _t, _c, y| {
-            y[0] = x[0] / p[1];
-        },
-        nparticles,
-    )
-    .with_nstates(1)
-    .with_ndrugs(1)
-    .with_nout(1)
-}
-
 const P: [f64; 3] = [0.5, 10.0, 0.0];
 
 fn assert_err_contains<T: std::fmt::Debug>(result: Result<T, PharmsolError>, needle: &str) {
@@ -79,7 +57,6 @@ fn zero_duration_infusions_are_rejected_by_every_family() {
         .build();
     assert_err_contains(ode().predict(&subject, &P), "positive");
     assert_err_contains(analytical(1).predict(&subject, &P), "positive");
-    assert_err_contains(sde(4).predict(&subject, &P), "positive");
 }
 
 #[test]
@@ -107,7 +84,6 @@ fn unrepresentable_infusions_are_rejected_by_every_family() {
     ] {
         assert_err_contains(ode().predict(subject, &P), needle);
         assert_err_contains(analytical(1).predict(subject, &P), needle);
-        assert_err_contains(sde(4).predict(subject, &P), needle);
     }
 }
 
@@ -167,7 +143,6 @@ fn out_of_range_labels_are_errors_not_panics() {
     for subject in [&bad_input, &bad_output] {
         assert!(ode().predict(subject, &P).is_err());
         assert!(analytical(1).predict(subject, &P).is_err());
-        assert!(sde(4).predict(subject, &P).is_err());
     }
 }
 
@@ -224,26 +199,4 @@ fn a_model_without_states_still_produces_outputs() {
         .map(|p| p.prediction())
         .collect();
     assert_eq!(values, vec![2.0, 6.0]);
-}
-
-#[test]
-fn an_sde_without_particles_is_an_error() {
-    let subject = Subject::builder("s")
-        .bolus(0.0, 100.0, 0)
-        .observation(1.0, 1.0, 0)
-        .build();
-    let model = sde(0);
-    assert_err_contains(model.predict(&subject, &P), "particle");
-}
-
-#[test]
-fn sde_steps_never_cross_a_tiny_interval() {
-    let subject = Subject::builder("s")
-        .bolus(0.0, 100.0, 0)
-        .observation(1.0, 1.0, 0)
-        .observation(1.0 + 1e-12, 1.0, 0)
-        .build();
-    let predictions = sde(4).predict(&subject, &P).unwrap();
-    let means = predictions.get_predictions();
-    assert!((means[0].prediction() - means[1].prediction()).abs() < 1e-9);
 }

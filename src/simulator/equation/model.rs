@@ -1,11 +1,10 @@
 //! Model functions shared by every equation family.
 //!
-//! An equation family ([`ODE`](super::ODE), [`Analytical`](super::Analytical),
-//! [`SDE`](super::SDE)) decides *how* a model is advanced through time. A
+//! An equation family ([`ODE`](super::ODE) or [`Analytical`](super::Analytical))
+//! decides *how* a model is advanced through time. A
 //! [`Model`] supplies *what* is evaluated along the way: initial state, doses,
 //! lag and bioavailability, and outputs. Each family adds its own trait on top
-//! ([`OdeModel`](super::OdeModel), [`AnalyticalModel`](super::AnalyticalModel),
-//! [`SdeModel`](super::SdeModel)).
+//! ([`OdeModel`](super::OdeModel) or [`AnalyticalModel`](super::AnalyticalModel)).
 //!
 //! Handwritten closure models and DSL-compiled models implement the same
 //! traits, so both run through the same family driver.

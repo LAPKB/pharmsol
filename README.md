@@ -6,7 +6,7 @@
 [![crates.io](https://img.shields.io/crates/v/pharmsol.svg)](https://crates.io/crates/pharmsol)
 [![codecov](https://codecov.io/gh/LAPKB/pharmsol/branch/main/graph/badge.svg)](https://codecov.io/gh/LAPKB/pharmsol)
 
-A high-performance Rust library for pharmacokinetic/pharmacodynamic (PK/PD) simulation using analytical solutions, ordinary differential equations (ODEs), or stochastic differential equations (SDEs).
+Rust library for pharmacokinetic and pharmacodynamic simulation using analytical solutions and ordinary differential equations (ODEs).
 
 ## Installation
 
@@ -18,9 +18,7 @@ cargo add pharmsol
 
 ## Quick Start
 
-Most Rust-first workflows start with one of the equation macros: `analytical!`,
-`ode!`, or `sde!`. Here is a one-compartment oral model using `analytical!`
-with a derived analytical structure input:
+Use `analytical!` or `ode!` to define a model in Rust. This oral model uses a derived input with `analytical!`.
 
 ```rust
 use pharmsol::{Parameters, prelude::*};
@@ -87,7 +85,6 @@ let ode = ode! {
 
 See [examples/analytical_readme.rs](examples/analytical_readme.rs),
 [examples/ode_readme.rs](examples/ode_readme.rs),
-[examples/sde_readme.rs](examples/sde_readme.rs),
 [examples/dsl_analytical_covariates.rs](examples/dsl_analytical_covariates.rs),
 [examples/analytical_vs_ode.rs](examples/analytical_vs_ode.rs), and
 [examples/compare_solvers.rs](examples/compare_solvers.rs).
@@ -103,9 +100,7 @@ See [examples/analytical_readme.rs](examples/analytical_readme.rs),
 
 ## DSL and Runtime Targets
 
-If the model needs to be loaded or compiled at runtime, pharmsol also provides a DSL with
-the same broad modeling coverage: ODE, analytical, and SDE authoring. Enable the `dsl`
-feature to compile DSL source into a runtime model inside the current process.
+Enable `dsl` to compile ODE and analytical models from text at runtime.
 
 See [examples/dsl_runtime.rs](examples/dsl_runtime.rs) for the in-repo JIT flow and
 [examples/dsl_analytical_covariates.rs](examples/dsl_analytical_covariates.rs) for a
@@ -113,9 +108,8 @@ small analytical covariate example written both as DSL JIT source and as an
 `analytical!` model.
 
 Use `Equation::predict` to collect a trajectory or `Equation::visit_predictions` to
-process it as part of a larger calculation. A visitor can supply resampling
-weights for stochastic models. `Equation::predict_with` also returns the
-predictions from the same run. See [the visitor examples](tests/prediction_visitor.rs).
+process it without copying a cached trajectory. `Equation::predict_with` also
+returns the predictions from the same run. See the [visitor examples](tests/prediction_visitor.rs).
 
 The optional `regions` feature exposes model source and event schedules for
 downstream analysis. PMcore implements statistical observation models and

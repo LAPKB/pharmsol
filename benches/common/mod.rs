@@ -41,8 +41,7 @@ impl Workload {
     }
 }
 
-/// Solver kinds. SDE is not benched: at any particle count that exercises the
-/// particle filter it dwarfs the rest of the suite.
+/// Solver families in the benchmark matrix.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SolverKind {
     Ode,

@@ -6,8 +6,8 @@ use thiserror::Error;
 use crate::parameter_order::{ParameterOrderError, ParameterOrderPlan};
 
 #[cfg(feature = "dsl")]
-use crate::dsl::{CompiledRuntimeModel, RuntimeAnalyticalModel, RuntimeOdeModel, RuntimeSdeModel};
-use crate::{Analytical, ODE, SDE};
+use crate::dsl::{CompiledRuntimeModel, RuntimeAnalyticalModel, RuntimeOdeModel};
+use crate::{Analytical, ODE};
 
 /// Errors produced while validating named parameter input against model order.
 #[derive(Clone, Debug, Error, PartialEq, Eq)]
@@ -207,17 +207,6 @@ impl NamedParameterModel for Analytical {
     }
 }
 
-impl NamedParameterModel for SDE {
-    fn parameter_order_plan<S>(&self, source_names: S) -> Result<ParameterOrderPlan, ParameterError>
-    where
-        S: IntoIterator,
-        S::Item: AsRef<str>,
-    {
-        ParameterOrderPlan::from_metadata(self.metadata(), source_names)
-            .map_err(ParameterError::from)
-    }
-}
-
 #[cfg(feature = "dsl")]
 impl NamedParameterModel for CompiledRuntimeModel {
     fn parameter_order_plan<S>(&self, source_names: S) -> Result<ParameterOrderPlan, ParameterError>
@@ -244,18 +233,6 @@ impl NamedParameterModel for RuntimeOdeModel {
 
 #[cfg(feature = "dsl")]
 impl NamedParameterModel for RuntimeAnalyticalModel {
-    fn parameter_order_plan<S>(&self, source_names: S) -> Result<ParameterOrderPlan, ParameterError>
-    where
-        S: IntoIterator,
-        S::Item: AsRef<str>,
-    {
-        ParameterOrderPlan::from_runtime_info(self.info(), source_names)
-            .map_err(ParameterError::from)
-    }
-}
-
-#[cfg(feature = "dsl")]
-impl NamedParameterModel for RuntimeSdeModel {
     fn parameter_order_plan<S>(&self, source_names: S) -> Result<ParameterOrderPlan, ParameterError>
     where
         S: IntoIterator,

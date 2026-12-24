@@ -43,10 +43,7 @@ fn macro_rhs_inputs_use_existing_simulator_vectors() {
             compile_module_source_to_runtime(source, Some("rhs_inputs"), |_, _| {}).unwrap();
         let parameters =
             pharmsol::Parameters::with_model(&compiled, [("f", 1.5), ("iv_scale", 2.0)]).unwrap();
-        let RuntimePredictions::Subject(actual) = compiled.predict(&subject, &parameters).unwrap()
-        else {
-            panic!("expected ODE predictions");
-        };
+        let RuntimePredictions::Subject(actual) = compiled.predict(&subject, &parameters).unwrap();
         for (actual, expected) in actual.predictions().iter().zip(predictions.predictions()) {
             assert_relative_eq!(actual.prediction(), expected.prediction(), epsilon = 1e-5);
         }

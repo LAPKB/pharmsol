@@ -334,21 +334,6 @@ fn compile_time_sizes_are_capped() {
     );
 
     let src = format!(
-        "model m {{ kind sde states {{ central }} particles {} drift {{ ddt(central) = 0 }} diffusion {{ noise(central) = 0 }} outputs {{ cp = central }} }}",
-        MAX_CONST_USIZE + 1
-    );
-    let model = parse_model(&src).expect("model parses");
-    let err = analyze_model(&model).expect_err("oversized particle count must fail");
-    let rendered = err.render(&src);
-    assert!(
-        rendered.contains(&format!(
-            "particles exceeds the maximum supported value of {MAX_CONST_USIZE}"
-        )),
-        "{}",
-        rendered
-    );
-
-    let src = format!(
         "model m {{ kind ode states {{ x[{MAX_CONST_USIZE}], central }} dynamics {{ ddt(x[0]) = 0, ddt(central) = 0 }} outputs {{ cp = central }} }}"
     );
     let model = parse_model(&src).expect("model parses");

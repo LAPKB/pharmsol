@@ -19,9 +19,8 @@ Code contributions should be submitted as pull requests, and may be submitted fo
 `pharmsol` separates *what* a model evaluates from *how* it is advanced in time.
 
 - A new source of model functions (like the DSL's `JitModel`) implements
-  `Model` plus the family trait it supports (`OdeModel`, `AnalyticalModel`
-  or `SdeModel`). The existing `ODE`, `Analytical` and `SDE` drivers then
-  run it, with caching and the `Equation` interface included.
+  `Model` and either `OdeModel` or `AnalyticalModel`. The matching driver
+  implements `Equation` and handles caching.
 - A new way of advancing models (a new equation family) adds a model trait
   and a driver that implements `Equation`. Use `prepare_occasion` for label
   resolution, lag and bioavailability so every family treats doses alike.

@@ -16,7 +16,7 @@ mod validate;
 
 use proc_macro::TokenStream;
 
-use crate::input::{AnalyticalInput, OdeInput, SdeInput};
+use crate::input::{AnalyticalInput, OdeInput};
 
 /// Implementation macro behind `pharmsol::ode!`. Call that instead: it forwards
 /// `$crate` so the expansion resolves from any crate.
@@ -52,19 +52,6 @@ pub fn analytical(input: TokenStream) -> TokenStream {
     let input = syn::parse_macro_input!(input as AnalyticalInput);
 
     match expand::analytical::expand(input) {
-        Ok(tokens) => tokens.into(),
-        Err(error) => error.to_compile_error().into(),
-    }
-}
-
-/// Implementation macro behind `pharmsol::sde!`. Call that instead: it forwards
-/// `$crate` so the expansion resolves from any crate.
-#[doc(hidden)]
-#[proc_macro]
-pub fn sde(input: TokenStream) -> TokenStream {
-    let input = syn::parse_macro_input!(input as SdeInput);
-
-    match expand::sde::expand(input) {
         Ok(tokens) => tokens.into(),
         Err(error) => error.to_compile_error().into(),
     }
