@@ -318,12 +318,8 @@ impl Parser {
         match token.kind {
             TokenKind::Ode => Ok(ModelKind::Ode),
             TokenKind::Analytical => Ok(ModelKind::Analytical),
-            TokenKind::Sde => Ok(ModelKind::Sde),
             other => Err(ParseError::new(
-                format!(
-                    "expected `ode`, `analytical`, or `sde`, found {}",
-                    other.describe()
-                ),
+                format!("expected `ode` or `analytical`, found {}", other.describe()),
                 token.span,
             )),
         }
@@ -351,11 +347,6 @@ impl Parser {
                 Ok(ModelItem::Analytical(self.parse_analytical_block()?))
             }
             Some(TokenKind::Init) => Ok(ModelItem::Init(self.parse_statement_block("init")?)),
-            Some(TokenKind::Drift) => Ok(ModelItem::Drift(self.parse_statement_block("drift")?)),
-            Some(TokenKind::Diffusion) => Ok(ModelItem::Diffusion(
-                self.parse_statement_block("diffusion")?,
-            )),
-            Some(TokenKind::Particles) => Ok(ModelItem::Particles(self.parse_particles_decl()?)),
             Some(other) => Err(ParseError::new(
                 format!("unexpected token {} in model body", other.describe()),
                 self.peek().unwrap().span,
@@ -738,15 +729,6 @@ impl Parser {
         Ok(AnalyticalBlock {
             structure,
             span: start.join(end.span),
-        })
-    }
-
-    fn parse_particles_decl(&mut self) -> Result<ParticlesDecl, ParseError> {
-        let start = self.bump().unwrap();
-        let value = self.parse_continuation_expr_after(&start)?;
-        Ok(ParticlesDecl {
-            span: start.span.join(value.span),
-            value,
         })
     }
 
@@ -1574,9 +1556,6 @@ impl Parser {
                     | TokenKind::Outputs
                     | TokenKind::Analytical
                     | TokenKind::Init
-                    | TokenKind::Drift
-                    | TokenKind::Diffusion
-                    | TokenKind::Particles
             ),
             LayoutBoundary::Statement(context) => match &token.kind {
                 TokenKind::If | TokenKind::For | TokenKind::Let => true,
@@ -1761,9 +1740,6 @@ impl Parser {
                         | TokenKind::Outputs
                         | TokenKind::Analytical
                         | TokenKind::Init
-                        | TokenKind::Drift
-                        | TokenKind::Diffusion
-                        | TokenKind::Particles
                 )
             {
                 break;
@@ -1884,7 +1860,7 @@ mod tests {
     fn parses_structured_block_corpus() {
         let src = STRUCTURED_BLOCK_CORPUS;
         let module = parse_module(src).expect("structured-block fixture parses");
-        assert_eq!(module.models.len(), 4);
+        assert_eq!(module.models.len(), 3);
         assert_eq!(module.models[0].name.text, "one_cmt_oral_iv");
         assert_eq!(module.models[0].kind, ModelKind::Ode);
         assert!(module.models[0]
@@ -1895,14 +1871,6 @@ mod tests {
             .items
             .iter()
             .any(|item| matches!(item, ModelItem::Dynamics(block) if block.statements.iter().any(|stmt| matches!(stmt.kind, StmtKind::For(_))))));
-        assert!(module.models[3]
-            .items
-            .iter()
-            .any(|item| matches!(item, ModelItem::Particles(_))));
-        assert!(module.models[3]
-            .items
-            .iter()
-            .any(|item| matches!(item, ModelItem::Diffusion(_))));
     }
 
     #[test]

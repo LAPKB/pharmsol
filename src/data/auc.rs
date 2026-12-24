@@ -1,6 +1,6 @@
 //! Trapezoidal AUC/AUMC calculation on `&[f64]` slices.
 //!
-//! Building blocks for [`ObservationProfile`](crate::data::observation::ObservationProfile)
+//! Building blocks for `ObservationProfile`
 //! and NCA analysis. Supports linear, lin-up/log-down, and lin-log methods.
 //!
 //! ```rust

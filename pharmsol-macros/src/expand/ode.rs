@@ -27,18 +27,15 @@ use crate::validate::{extract_route_property_routes, validate_route_property_kin
 const MACRO_LABEL: &str = "declaration-first `ode!`";
 
 pub(crate) fn expand(input: OdeInput) -> syn::Result<TokenStream2> {
+    expand_model(input, false)
+}
+
+pub(crate) fn expand_model(input: OdeInput, paired: bool) -> syn::Result<TokenStream2> {
     let route_bindings = ode_route_input_bindings(&input.routes);
     let bolus_route_bindings = bolus_route_input_bindings(&input.routes);
     let lag_routes = route_property_routes(input.lag.as_ref(), "lag", &input.routes)?;
 
-    let diffeq = expand_diffeq(
-        &input.diffeq,
-        &input.params,
-        &input.covariates,
-        &input.states,
-        &input.routes,
-        &route_bindings,
-    )?;
+    let diffeq = expand_diffeq(&input, &input.diffeq, &route_bindings)?;
 
     let out = expand_out(
         &input.out,
@@ -55,6 +52,7 @@ pub(crate) fn expand(input: OdeInput) -> syn::Result<TokenStream2> {
             &input.params,
             &input.covariates,
             &bolus_route_bindings,
+            paired,
         )?,
         None => empty_route_map(),
     };
@@ -79,10 +77,10 @@ pub(crate) fn expand(input: OdeInput) -> syn::Result<TokenStream2> {
 
     let expanded = quote! {{
         let __pharmsol_metadata = ::pharmsol::equation::metadata::new(#name)
-            .parameters([#(stringify!(#params)),*])
+            .parameters([#(::core::stringify!(#params)),*])
             #covariates
-            .states([#(stringify!(#states)),*])
-            .outputs([#(stringify!(#outputs)),*])
+            .states([#(::core::stringify!(#states)),*])
+            .outputs([#(::core::stringify!(#outputs)),*])
             #(.route(#routes))*;
 
         ::pharmsol::equation::ODE::new(
@@ -116,15 +114,12 @@ fn route_property_routes(
     Ok(property_routes)
 }
 
-fn expand_diffeq(
+pub(crate) fn expand_diffeq(
+    input: &OdeInput,
     diffeq: &ExprClosure,
-    params: &[Ident],
-    covariates: &[Ident],
-    states: &[Ident],
-    routes: &[OdeRouteDecl],
     route_bindings: &[(SymbolicIndex, usize)],
 ) -> syn::Result<TokenStream2> {
-    let state_consts = generate_index_consts(states);
+    let state_consts = generate_index_consts(&input.states);
     let x = generated_ident("__pharmsol_x");
     let p = generated_ident("__pharmsol_p");
     let t = generated_ident("__pharmsol_t");
@@ -139,11 +134,11 @@ fn expand_diffeq(
         &[&full_inputs, &reduced_inputs],
         "declaration-first `ode!` requires `diffeq` to have either 5 parameters: |x, p, t, dx, cov| or 3 parameters: |x, t, dx|",
     )?;
-    let parameter_bindings = generate_parameter_bindings(params, diffeq, &p);
-    let covariate_bindings = generate_covariate_bindings(covariates, diffeq, &cov, &t);
+    let parameter_bindings = generate_parameter_bindings(&input.params, diffeq, &p);
+    let covariate_bindings = generate_covariate_bindings(&input.covariates, diffeq, &cov, &t);
     let mut body = diffeq.body.clone();
     RhsInputRewriter {
-        routes,
+        routes: &input.routes,
         route_bindings,
         bolus: &bolus,
         infusion: &rateiv,
@@ -243,6 +238,7 @@ fn expand_route_map(
     params: &[Ident],
     covariates: &[Ident],
     route_bindings: &[(SymbolicIndex, usize)],
+    paired: bool,
 ) -> syn::Result<TokenStream2> {
     let route_consts = generate_mapped_index_consts(route_bindings);
     let p = generated_ident("__pharmsol_p");
@@ -264,6 +260,17 @@ fn expand_route_map(
         Vec::new(),
         Some(symbolic_numeric_binding_map(route_bindings)),
     );
+    // The paired declaration must not accidentally invoke a different
+    // user macro named "lag". Do this after mapping numeric labels.
+    #[cfg(not(feature = "regions"))]
+    let _ = paired;
+    #[cfg(feature = "regions")]
+    let body = if paired {
+        let entries = &crate::source::lag_invocation(&body)?.tokens;
+        quote! { ::pharmsol::lag! { #entries } }
+    } else {
+        quote! { #body }
+    };
 
     Ok(quote! {{
         let __pharmsol_route_map: fn(
@@ -337,10 +344,10 @@ fn expand_route_metadata(
             let route_name = route.input.name();
             let route_builder = match route.kind {
                 OdeRouteKind::Bolus => {
-                    quote! { ::pharmsol::equation::Route::bolus(stringify!(#input)) }
+                    quote! { ::pharmsol::equation::Route::bolus(::core::stringify!(#input)) }
                 }
                 OdeRouteKind::Infusion => {
-                    quote! { ::pharmsol::equation::Route::infusion(stringify!(#input)) }
+                    quote! { ::pharmsol::equation::Route::infusion(::core::stringify!(#input)) }
                 }
             };
             // Lag is bolus-only, including when input labels are shared.
@@ -352,7 +359,7 @@ fn expand_route_metadata(
             };
             quote! {
                 #route_builder
-                    .to_state(stringify!(#destination))
+                    .to_state(::core::stringify!(#destination))
                     #lag_flag
                     .expect_explicit_input()
             }

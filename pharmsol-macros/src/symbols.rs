@@ -1,4 +1,4 @@
-//! Declaration-first labels and route declarations shared by all three macros.
+//! Declaration-first labels and route declarations shared by the ODE and analytical macros.
 
 use proc_macro2::{Span, TokenStream as TokenStream2};
 use quote::ToTokens;

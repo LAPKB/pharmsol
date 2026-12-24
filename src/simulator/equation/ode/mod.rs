@@ -4,7 +4,7 @@
 //! The same driver runs handwritten models ([`NativeOde`], built by
 //! [`ODE::new`] or [`ode!`](crate::ode!)) and DSL-compiled ones.
 
-mod advance;
+pub(crate) mod advance;
 mod closure;
 mod native;
 
@@ -12,6 +12,7 @@ pub(crate) use advance::{advance_solver_to_event, validate_resolved_ode_schedule
 pub use native::{NativeOde, NativeOdeWorkspace};
 
 use std::cell::{Cell, RefCell};
+#[cfg(all(feature = "dsl", feature = "regions"))]
 use std::sync::Arc;
 
 use diffsol::{
@@ -21,7 +22,6 @@ use diffsol::{
 
 use crate::{
     data::Covariates,
-    error_model::AssayErrorModels,
     prelude::simulator::SubjectPredictions,
     simulator::{M as Matrix, V},
     Occasion, PharmsolError, Subject,
@@ -30,8 +30,10 @@ use crate::{
 use super::model::{
     fill_active_rates, prepare_occasion, with_subject_context, InfusionDose, Model, Step,
 };
+#[cfg(feature = "regions")]
+use super::RegionalSource;
 use super::{salted_parameters_hash, Cache, Equation, ValidatedModelMetadata};
-use crate::simulator::cache::{PredictionCache, PredictionKey, DEFAULT_CACHE_SIZE};
+use crate::simulator::cache::{PredictionKey, TrajectoryCache, DEFAULT_CACHE_SIZE};
 use closure::PMProblem;
 
 const RTOL: f64 = 1e-4;
@@ -130,11 +132,20 @@ pub trait OdeModel: Model {
 #[derive(Clone, Debug)]
 pub struct ODE<M = NativeOde> {
     model: M,
+    #[cfg(feature = "regions")]
+    regional_source: Option<RegionalSource>,
     solver: OdeSolver,
     rtol: f64,
     atol: f64,
     max_steps: usize,
-    cache: Option<PredictionCache>,
+    cache: Option<TrajectoryCache>,
+}
+
+#[cfg(all(feature = "dsl", feature = "regions"))]
+impl ODE<crate::dsl::JitModel> {
+    pub(crate) fn retain_dsl_source(&mut self, source: &str) {
+        self.regional_source = Some(RegionalSource::Compiled(Arc::from(source)));
+    }
 }
 
 impl<M: OdeModel> ODE<M> {
@@ -142,11 +153,13 @@ impl<M: OdeModel> ODE<M> {
     pub fn from_model(model: M) -> Self {
         Self {
             model,
+            #[cfg(feature = "regions")]
+            regional_source: None,
             solver: OdeSolver::default(),
             rtol: RTOL,
             atol: ATOL,
             max_steps: DEFAULT_MAX_STEPS_PER_OCCASION,
-            cache: Some(PredictionCache::new(DEFAULT_CACHE_SIZE)),
+            cache: Some(TrajectoryCache::new(DEFAULT_CACHE_SIZE)),
         }
     }
 
@@ -159,13 +172,18 @@ impl<M: OdeModel> ODE<M> {
     ///
     /// Cached results were computed with the old model, so this equation
     /// switches to a fresh, empty cache of the same size (clones keep theirs).
+    /// Any regional source also belongs to the old model.
     pub(crate) fn model_mut(&mut self) -> &mut M {
+        #[cfg(feature = "regions")]
+        {
+            self.regional_source = None;
+        }
         self.cache = self.cache.as_ref().map(|cache| cache.emptied());
         &mut self.model
     }
 
     #[cfg(all(test, feature = "dsl"))]
-    pub(crate) fn prediction_cache(&self) -> Option<&PredictionCache> {
+    pub(crate) fn prediction_cache(&self) -> Option<&TrajectoryCache> {
         self.cache.as_ref()
     }
 
@@ -206,21 +224,6 @@ impl<M: OdeModel> ODE<M> {
         self.model.metadata()?.state_index(name)
     }
 
-    /// Predictions for a subject, from the cache when possible.
-    fn predictions(
-        &self,
-        subject: &Subject,
-        parameters: &[f64],
-    ) -> Result<Arc<SubjectPredictions>, PharmsolError> {
-        let simulate = || self.solve(subject, parameters).map(Arc::new);
-        match &self.cache {
-            Some(cache) => {
-                cache.get_or_try_insert(self.prediction_key(subject, parameters), simulate)
-            }
-            None => simulate(),
-        }
-    }
-
     pub(crate) fn prediction_key(&self, subject: &Subject, parameters: &[f64]) -> PredictionKey {
         (
             subject.hash(),
@@ -252,12 +255,12 @@ impl<M: OdeModel> ODE<M> {
 
         let p = V::from_vec(parameters.to_vec(), NalgebraContext::new());
         let mut scratch = Scratch::new(&self.model);
-        let mut output = SubjectPredictions::default();
+        let mut output = SubjectPredictions::rows_for(subject);
         for occasion in subject.occasions() {
             self.simulate_occasion(occasion, &p, &mut scratch, &mut output)
                 .map_err(in_context)?;
         }
-        Ok(output)
+        Ok(output.into())
     }
 
     fn simulate_occasion(
@@ -265,7 +268,7 @@ impl<M: OdeModel> ODE<M> {
         occasion: &Occasion,
         p: &V,
         scratch: &mut Scratch,
-        output: &mut SubjectPredictions,
+        output: &mut Vec<super::Prediction>,
     ) -> Result<(), PharmsolError> {
         let covariates = occasion.covariates();
         covariates.validate_for_ode()?;
@@ -353,7 +356,7 @@ impl<M: OdeModel> ODE<M> {
         solver: &mut S,
         run: &OccasionRun<'_, M>,
         scratch: &mut Scratch,
-        output: &mut SubjectPredictions,
+        output: &mut Vec<super::Prediction>,
     ) -> Result<(), PharmsolError>
     where
         F: Fn(&V, &V, f64, &mut V, &V, &V, &Covariates) + 'a,
@@ -400,7 +403,7 @@ impl<M: OdeModel> ODE<M> {
                         &scratch.rates,
                         &mut scratch.y,
                     )?;
-                    output.add_prediction(observation.to_prediction(
+                    output.push(observation.to_prediction(
                         scratch.y[outeq],
                         solver.state().y.batch_as_slice(0).to_vec(),
                     ));
@@ -495,12 +498,12 @@ impl Scratch {
 
 impl<M: OdeModel> Cache for ODE<M> {
     fn with_cache_capacity(mut self, size: usize) -> Self {
-        self.cache = Some(PredictionCache::new(size));
+        self.cache = Some(TrajectoryCache::new(size));
         self
     }
 
     fn enable_cache(mut self) -> Self {
-        self.cache = Some(PredictionCache::new(DEFAULT_CACHE_SIZE));
+        self.cache = Some(TrajectoryCache::new(DEFAULT_CACHE_SIZE));
         self
     }
 
@@ -523,6 +526,11 @@ impl<M: OdeModel> Equation for ODE<M> {
         self.model.metadata()
     }
 
+    #[cfg(feature = "regions")]
+    fn regional_source(&self) -> Option<&str> {
+        self.regional_source.as_ref().map(RegionalSource::as_str)
+    }
+
     fn nstates(&self) -> usize {
         self.model.nstates()
     }
@@ -536,19 +544,13 @@ impl<M: OdeModel> Equation for ODE<M> {
         subject: &Subject,
         parameters: &[f64],
     ) -> Result<SubjectPredictions, PharmsolError> {
-        self.predictions(subject, parameters)
-            .map(Arc::unwrap_or_clone)
-    }
-
-    fn log_likelihood(
-        &self,
-        subject: &Subject,
-        parameters: &[f64],
-        error_models: &AssayErrorModels,
-    ) -> Result<f64, PharmsolError> {
-        self.validate_error_models(error_models)?;
-        self.predictions(subject, parameters)?
-            .log_likelihood(error_models)
+        let simulate = || self.solve(subject, parameters);
+        match &self.cache {
+            Some(cache) => {
+                cache.get_or_try_insert(self.prediction_key(subject, parameters), simulate)
+            }
+            None => simulate(),
+        }
     }
 }
 

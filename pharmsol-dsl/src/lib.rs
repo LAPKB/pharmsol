@@ -119,9 +119,7 @@ pub mod syntax;
 #[cfg(test)]
 mod test_fixtures;
 
-/// Upper bound for compile-time-resolved sizes: state array sizes, route
-/// destination indices, and particle counts. Keeps compiled models within a
-/// comfortably allocatable state space.
+/// Upper bound for compile-time state array sizes and route destination indices.
 pub const MAX_CONST_USIZE: usize = 1_048_576;
 pub(crate) const RATE_FUNCTION_NAME: &str = "rate";
 
@@ -132,5 +130,5 @@ pub use execution::{
     compile_analyzed_model, compile_analyzed_module, CompileError, ExecutionModel, ExecutionModule,
 };
 pub use parser::{parse_model, parse_module, MAX_NESTING_DEPTH};
-pub use pipeline::{compile_model, compile_module, DslError};
+pub use pipeline::{compile_model, compile_model_preserving_arithmetic, compile_module, DslError};
 pub use syntax::*;

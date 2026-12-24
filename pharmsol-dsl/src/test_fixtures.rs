@@ -89,47 +89,6 @@ model one_cmt_abs {
     cp = central / v
   }
 }
-
-
-model vanco_sde {
-  kind sde
-  parameters {
-    ka,
-    ke0,
-    kcp,
-    kpc,
-    vol,
-    ske,
-  }
-  covariates {
-    wt @locf,
-  }
-  states {
-    depot,
-    central,
-    peripheral,
-    ke_latent,
-  }
-  routes {
-    oral -> depot
-  }
-  particles 1000
-  init {
-    ke_latent = ke0
-  }
-  drift {
-    ddt(depot) = -ka * depot
-    ddt(central) = ka * depot - (ke_latent + kcp) * central + kpc * peripheral
-    ddt(peripheral) = kcp * central - kpc * peripheral
-    ddt(ke_latent) = -ke_latent + ke0
-  }
-  diffusion {
-    noise(ke_latent) = ske
-  }
-  outputs {
-    cp = central / (vol * wt)
-  }
-}
 "#;
 
 pub(crate) const RECOMMENDED_STYLE_AUTHORING: &str = r#"name = recommended_style

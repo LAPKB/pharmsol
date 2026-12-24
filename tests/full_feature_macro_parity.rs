@@ -252,17 +252,15 @@ fn macro_analytical_model() -> equation::Analytical {
 
 fn handwritten_analytical_model() -> equation::Analytical {
     equation::Analytical::new(
-        |x, p, t, rateiv, cov| {
-            fetch_params!(p, ka, ke0, _v, _tlag, _f_oral, _base_gut, _base_central);
-            fetch_cov!(cov, t, wt, renal);
-
-            let wt_scale = (wt / 70.0).powf(0.75);
-            let renal_scale = (renal / 90.0).powf(0.25);
-            let ke = ke0 * wt_scale * renal_scale;
-            let projected = pharmsol::__macro_support::vector_from_values(vec![ka, ke]);
-            equation::one_compartment_with_absorption(x, &projected, t, rateiv, cov)
+        |x, p, dt, rateiv, cov| {
+            let projected = pharmsol::__macro_support::vector_from_values(vec![p[0], p[2]]);
+            equation::one_compartment_with_absorption(x, &projected, dt, rateiv, cov)
         },
-        |_p, _t, _cov| {},
+        |p, time, cov| {
+            fetch_cov!(cov, time, wt, renal);
+            // Store ke in the step's scratch vector. Keep ke0 unchanged.
+            p[2] = p[1] * (wt / 70.0).powf(0.75) * (renal / 90.0).powf(0.25);
+        },
         |p, t, cov| {
             fetch_params!(p, _ka, _ke0, _v, tlag, _f_oral, _base_gut, _base_central);
             fetch_cov!(cov, t, wt, renal);

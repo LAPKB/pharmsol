@@ -4,14 +4,10 @@
 use std::error::Error;
 use std::io;
 
-use diffsol::Vector;
-use ndarray::Array2;
 use pharmsol::dsl::{self, CompiledRuntimeModel, RuntimePredictions};
-use pharmsol::prelude::{
-    one_compartment_with_absorption, Equation, Prediction, SubjectPredictions,
-};
+use pharmsol::prelude::{one_compartment_with_absorption, Equation, SubjectPredictions};
 use pharmsol::{
-    equation, fa, fetch_cov, fetch_params, lag, Parameters, Subject, SubjectBuilderExt, SDE,
+    equation, fa, fetch_cov, fetch_params, lag, Parameters, Subject, SubjectBuilderExt,
 };
 
 const ODE_SOURCE: &str = r#"
@@ -109,38 +105,12 @@ init(central) = base_central + 0.08 * renal
 out(cp) = central / adjusted_v ~ continuous()
 "#;
 
-const SDE_SOURCE: &str = r#"
-name = vanco_sde
-kind = sde
-
-params = ka, ke0, kcp, kpc, vol, ske
-covariates = wt@locf
-states = depot, central, peripheral, ke_latent
-particles = 16
-outputs = cp
-
-
-init(ke_latent) = ke0
-
-dx(depot) = -ka * depot + bolus(oral)
-dx(central) = ka * depot - (ke_latent + kcp) * central + kpc * peripheral
-dx(peripheral) = kcp * central - kpc * peripheral
-dx(ke_latent) = -ke_latent + ke0
-
-noise(ke_latent) = ske
-
-out(cp) = central / (vol * wt) ~ continuous()
-"#;
-
-pub const SDE_PARTICLE_COUNT: usize = 16;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CorpusCase {
     Ode,
     OdeFull,
     Analytical,
     AnalyticalFull,
-    Sde,
 }
 
 impl CorpusCase {
@@ -150,7 +120,6 @@ impl CorpusCase {
             Self::OdeFull => "dsl-ode-full-feature-parity",
             Self::Analytical => "dsl-analytical-one_cmt_abs",
             Self::AnalyticalFull => "dsl-analytical-full-feature-parity",
-            Self::Sde => "dsl-sde-vanco_sde",
         }
     }
 
@@ -160,7 +129,6 @@ impl CorpusCase {
             Self::OdeFull => "ode_full_feature_parity",
             Self::Analytical => "one_cmt_abs",
             Self::AnalyticalFull => "analytical_full_feature_parity",
-            Self::Sde => "vanco_sde",
         }
     }
 
@@ -170,7 +138,6 @@ impl CorpusCase {
             Self::OdeFull => ODE_FULL_SOURCE,
             Self::Analytical => ANALYTICAL_SOURCE,
             Self::AnalyticalFull => ANALYTICAL_FULL_SOURCE,
-            Self::Sde => SDE_SOURCE,
         }
     }
 
@@ -180,7 +147,6 @@ impl CorpusCase {
             Self::OdeFull => 1e-4,
             Self::Analytical => 1e-8,
             Self::AnalyticalFull => 1e-8,
-            Self::Sde => 1e-4,
         }
     }
 
@@ -190,7 +156,6 @@ impl CorpusCase {
             Self::OdeFull => &[1.1, 0.18, 0.07, 0.04, 35.0, 0.6, 0.85, 4.0, 18.0, 9.0],
             Self::Analytical => &[1.0, 0.15, 25.0, 0.5, 0.8],
             Self::AnalyticalFull => &[1.0, 0.16, 32.0, 0.5, 0.8, 3.0, 14.0],
-            Self::Sde => &[1.1, 0.2, 0.12, 0.08, 15.0, 0.0],
         }
     }
 
@@ -335,66 +300,28 @@ impl CorpusCase {
                     .covariate("renal", 8.0, 72.0)
                     .build()
             }
-            Self::Sde => {
-                model
-                    .info()
-                    .routes
-                    .iter()
-                    .find(|route| route.name == "oral")
-                    .ok_or_else(|| {
-                        io::Error::other(format!("{}: missing oral route", self.label()))
-                    })?;
-                Subject::builder(self.label())
-                    .covariate("wt", 0.0, 70.0)
-                    .bolus(0.0, 80.0, "oral")
-                    .missing_observation(0.5, "cp")
-                    .missing_observation(1.0, "cp")
-                    .missing_observation(2.0, "cp")
-                    .missing_observation(4.0, "cp")
-                    .build()
-            }
         };
 
         Ok(subject)
     }
 
-    fn reference_predictions(self) -> Result<ExpectedPredictions, Box<dyn Error>> {
+    fn reference_predictions(self) -> Result<SubjectPredictions, Box<dyn Error>> {
         match self {
-            Self::Ode => Ok(ExpectedPredictions::Subject(reference_ode_predictions()?)),
-            Self::OdeFull => Ok(ExpectedPredictions::Subject(
-                reference_ode_full_predictions()?,
-            )),
-            Self::Analytical => Ok(ExpectedPredictions::Subject(
-                reference_analytical_predictions()?,
-            )),
-            Self::AnalyticalFull => Ok(ExpectedPredictions::Subject(
-                reference_analytical_full_predictions()?,
-            )),
-            Self::Sde => Ok(ExpectedPredictions::Particles(reference_sde_predictions()?)),
+            Self::Ode => reference_ode_predictions(),
+            Self::OdeFull => reference_ode_full_predictions(),
+            Self::Analytical => reference_analytical_predictions(),
+            Self::AnalyticalFull => reference_analytical_full_predictions(),
         }
-    }
-}
-
-enum ExpectedPredictions {
-    Subject(SubjectPredictions),
-    Particles(Array2<Prediction>),
-}
-
-fn adjust_runtime_model(case: CorpusCase, model: CompiledRuntimeModel) -> CompiledRuntimeModel {
-    match (case, model) {
-        (CorpusCase::Sde, CompiledRuntimeModel::Sde(model)) => {
-            CompiledRuntimeModel::Sde(model.with_particles(SDE_PARTICLE_COUNT))
-        }
-        (_, model) => model,
     }
 }
 
 #[cfg(feature = "dsl")]
 pub fn compile_runtime_jit_model(case: CorpusCase) -> Result<CompiledRuntimeModel, Box<dyn Error>> {
-    Ok(adjust_runtime_model(
-        case,
-        dsl::compile_module_source_to_runtime(case.source(), Some(case.model_name()), |_, _| {})?,
-    ))
+    Ok(dsl::compile_module_source_to_runtime(
+        case.source(),
+        Some(case.model_name()),
+        |_, _| {},
+    )?)
 }
 
 pub fn assert_runtime_model_matches_reference(
@@ -402,26 +329,8 @@ pub fn assert_runtime_model_matches_reference(
     backend_label: &str,
     model: &CompiledRuntimeModel,
 ) -> Result<(), Box<dyn Error>> {
-    let actual = estimate_runtime_predictions(case, model)?;
-    let expected = case.reference_predictions()?;
-
-    match (&actual, &expected) {
-        (RuntimePredictions::Subject(actual), ExpectedPredictions::Subject(expected)) => {
-            compare_subject_predictions(case, backend_label, actual, expected)
-        }
-        (RuntimePredictions::Particles(actual), ExpectedPredictions::Particles(expected)) => {
-            compare_particle_predictions(case, backend_label, actual, expected)
-        }
-        (RuntimePredictions::Subject(_), ExpectedPredictions::Particles(_))
-        | (RuntimePredictions::Particles(_), ExpectedPredictions::Subject(_)) => {
-            Err(io::Error::other(format!(
-                "{} [{}]: runtime prediction kind did not match reference kind",
-                case.label(),
-                backend_label
-            ))
-            .into())
-        }
-    }
+    let RuntimePredictions::Subject(actual) = estimate_runtime_predictions(case, model)?;
+    compare_subject_predictions(case, backend_label, &actual, &case.reference_predictions()?)
 }
 
 pub fn estimate_runtime_predictions(
@@ -494,47 +403,6 @@ fn compare_subject_predictions(
                 case.tolerance()
             ))
             .into());
-        }
-    }
-
-    Ok(())
-}
-
-fn compare_particle_predictions(
-    case: CorpusCase,
-    backend_label: &str,
-    actual: &Array2<Prediction>,
-    expected: &Array2<Prediction>,
-) -> Result<(), Box<dyn Error>> {
-    if actual.dim() != expected.dim() {
-        return Err(io::Error::other(format!(
-            "{} [{}]: expected particle matrix {:?}, got {:?}",
-            case.label(),
-            backend_label,
-            expected.dim(),
-            actual.dim()
-        ))
-        .into());
-    }
-
-    for row in 0..actual.nrows() {
-        for col in 0..actual.ncols() {
-            let actual_prediction = &actual[(row, col)];
-            let expected_prediction = &expected[(row, col)];
-            let abs_diff =
-                (actual_prediction.prediction() - expected_prediction.prediction()).abs();
-            if abs_diff > case.tolerance() {
-                return Err(io::Error::other(format!(
-                    "{} [{}]: particle ({row}, {col}) differed by {:.6} (expected {:.6}, actual {:.6}, tolerance {:.6})",
-                    case.label(),
-                    backend_label,
-                    abs_diff,
-                    expected_prediction.prediction(),
-                    actual_prediction.prediction(),
-                    case.tolerance()
-                ))
-                .into());
-            }
         }
     }
 
@@ -961,79 +829,6 @@ fn reference_analytical_full_predictions() -> Result<SubjectPredictions, Box<dyn
         ],
     )
     .expect("reference full analytical parameters should validate");
-
-    Ok(model.predict(&subject, &parameters)?)
-}
-
-fn reference_sde_predictions() -> Result<Array2<Prediction>, Box<dyn Error>> {
-    let model = SDE::new(
-        |x, p, _t, dx, _rateiv, _cov| {
-            fetch_params!(p, ka, ke0, kcp, kpc, _vol, _ske);
-            dx[0] = -ka * x[0];
-            dx[1] = ka * x[0] - (x[3] + kcp) * x[1] + kpc * x[2];
-            dx[2] = kcp * x[1] - kpc * x[2];
-            dx[3] = -x[3] + ke0;
-        },
-        |p, sigma| {
-            fetch_params!(p, _ka, _ke0, _kcp, _kpc, _vol, ske);
-            sigma.fill(0.0);
-            sigma[3] = ske;
-        },
-        |_p, _t, _cov| lag! {},
-        |_p, _t, _cov| fa! {},
-        |p, _t, _cov, x| {
-            fetch_params!(p, _ka, ke0, _kcp, _kpc, _vol, _ske);
-            x[3] = ke0;
-        },
-        |x, p, t, cov, y| {
-            let wt = cov
-                .get_covariate("wt")
-                .map(|values| values.interpolate(t).unwrap())
-                .unwrap();
-            fetch_params!(p, _ka, _ke0, _kcp, _kpc, vol, _ske);
-            y[0] = x[1] / (vol * wt);
-        },
-        SDE_PARTICLE_COUNT,
-    )
-    .with_nstates(4)
-    .with_ndrugs(1)
-    .with_nout(1)
-    .with_metadata(
-        equation::metadata::new(CorpusCase::Sde.label())
-            .kind(equation::ModelKind::Sde)
-            .parameters(["ka", "ke0", "kcp", "kpc", "vol", "ske"])
-            .covariates([equation::Covariate::locf("wt")])
-            .states(["depot", "central", "peripheral", "ke_latent"])
-            .outputs(["cp"])
-            .route(
-                equation::Route::bolus("oral")
-                    .to_state("depot")
-                    .inject_input_to_destination(),
-            )
-            .particles(SDE_PARTICLE_COUNT),
-    )
-    .expect("reference SDE metadata should validate");
-
-    let subject = Subject::builder(CorpusCase::Sde.label())
-        .covariate("wt", 0.0, 70.0)
-        .bolus(0.0, 80.0, "oral")
-        .missing_observation(0.5, "cp")
-        .missing_observation(1.0, "cp")
-        .missing_observation(2.0, "cp")
-        .missing_observation(4.0, "cp")
-        .build();
-    let parameters = Parameters::with_model(
-        &model,
-        [
-            ("ka", CorpusCase::Sde.support_point()[0]),
-            ("ke0", CorpusCase::Sde.support_point()[1]),
-            ("kcp", CorpusCase::Sde.support_point()[2]),
-            ("kpc", CorpusCase::Sde.support_point()[3]),
-            ("vol", CorpusCase::Sde.support_point()[4]),
-            ("ske", CorpusCase::Sde.support_point()[5]),
-        ],
-    )
-    .expect("reference SDE parameters should validate");
 
     Ok(model.predict(&subject, &parameters)?)
 }

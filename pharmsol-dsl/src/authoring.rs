@@ -17,7 +17,7 @@ pub(super) fn parse_module(src: &str) -> Result<Module, ParseError> {
 struct AuthoringParser<'a> {
     src: &'a str,
     name: Option<Ident>,
-    explicit_kind: Option<(ModelKind, Span)>,
+    explicit_kind: Option<ModelKind>,
     parameters: Vec<Ident>,
     constants: Vec<Binding>,
     covariates: Vec<CovariateDecl>,
@@ -36,8 +36,6 @@ struct AuthoringParser<'a> {
     derivative_statements: Vec<Stmt>,
     output_statements: Vec<Stmt>,
     init_statements: Vec<Stmt>,
-    diffusion_statements: Vec<Stmt>,
-    particles: Option<ParticlesDecl>,
     analytical: Option<AnalyticalBlock>,
     first_span: Option<Span>,
     last_span: Option<Span>,
@@ -95,8 +93,6 @@ impl<'a> AuthoringParser<'a> {
             derivative_statements: Vec::new(),
             output_statements: Vec::new(),
             init_statements: Vec::new(),
-            diffusion_statements: Vec::new(),
-            particles: None,
             analytical: None,
             first_span: None,
             last_span: None,
@@ -126,9 +122,7 @@ impl<'a> AuthoringParser<'a> {
             && self.derivative_statements.is_empty()
             && self.output_statements.is_empty()
             && self.init_statements.is_empty()
-            && self.diffusion_statements.is_empty()
             && self.analytical.is_none()
-            && self.particles.is_none()
         {
             return Ok(Module {
                 models: Vec::new(),
@@ -136,12 +130,15 @@ impl<'a> AuthoringParser<'a> {
             });
         }
 
-        let kind = self.determine_kind(module_span)?;
+        let kind = self.explicit_kind.unwrap_or(if self.analytical.is_some() {
+            ModelKind::Analytical
+        } else {
+            ModelKind::Ode
+        });
         self.resolve_input_aliases();
-        // ODE derivatives and SDE drift take their inputs inline; only
-        // analytical models, which have no `dx(...)`, declare routes.
-        if matches!(kind, ModelKind::Ode | ModelKind::Sde) {
-            self.lower_ode_inputs(kind)?;
+        // ODE inputs are part of the derivatives. Analytical models declare routes.
+        if kind == ModelKind::Ode {
+            self.lower_ode_inputs()?;
         }
 
         let surface_routes = std::mem::take(&mut self.routes);
@@ -249,9 +246,6 @@ impl<'a> AuthoringParser<'a> {
         if let Some(analytical) = self.analytical {
             items.push(ModelItem::Analytical(analytical));
         }
-        if let Some(particles) = self.particles {
-            items.push(ModelItem::Particles(particles));
-        }
         if !self.derive_statements.is_empty() {
             items.push(ModelItem::Derive(StatementBlock {
                 span: join_stmt_spans(&self.derive_statements),
@@ -259,32 +253,17 @@ impl<'a> AuthoringParser<'a> {
             }));
         }
 
-        match kind {
-            ModelKind::Ode if !derivative_statements.is_empty() => {
-                items.push(ModelItem::Dynamics(StatementBlock {
-                    span: join_stmt_spans(&derivative_statements),
-                    statements: derivative_statements,
-                }))
-            }
-            ModelKind::Sde if !derivative_statements.is_empty() => {
-                items.push(ModelItem::Drift(StatementBlock {
-                    span: join_stmt_spans(&derivative_statements),
-                    statements: derivative_statements,
-                }))
-            }
-            _ => {}
+        if kind == ModelKind::Ode && !derivative_statements.is_empty() {
+            items.push(ModelItem::Dynamics(StatementBlock {
+                span: join_stmt_spans(&derivative_statements),
+                statements: derivative_statements,
+            }));
         }
 
         if !self.init_statements.is_empty() {
             items.push(ModelItem::Init(StatementBlock {
                 span: join_stmt_spans(&self.init_statements),
                 statements: self.init_statements,
-            }));
-        }
-        if !self.diffusion_statements.is_empty() {
-            items.push(ModelItem::Diffusion(StatementBlock {
-                span: join_stmt_spans(&self.diffusion_statements),
-                statements: self.diffusion_statements,
             }));
         }
 
@@ -361,27 +340,23 @@ impl<'a> AuthoringParser<'a> {
 
         if let Some(rest) = lhs_trimmed.strip_prefix("kind") {
             if !rest.trim().is_empty() {
-                return Err(ParseError::new(
-                    "expected `kind = <ode|analytical|sde>`",
-                    span,
-                ));
+                return Err(ParseError::new("expected `kind = <ode|analytical>`", span));
             }
             let kind_ident = parse_ident_segment(rhs, rhs_abs)?;
             let kind = match kind_ident.text.as_str() {
                 "ode" => ModelKind::Ode,
                 "analytical" => ModelKind::Analytical,
-                "sde" => ModelKind::Sde,
                 other => {
                     let mut error =
                         ParseError::new(format!("unknown model kind `{other}`"), kind_ident.span)
-                            .with_help("the model kind is one of `ode`, `analytical`, or `sde`");
+                            .with_help("expected `ode` or `analytical`");
                     if let Some(candidate) = closest_keyword(other, MODEL_KINDS) {
                         error = error.with_suggestion(did_you_mean(kind_ident.span, candidate));
                     }
                     return Err(error);
                 }
             };
-            self.explicit_kind = Some((kind, span));
+            self.explicit_kind = Some(kind);
             return Ok(());
         }
 
@@ -433,9 +408,7 @@ impl<'a> AuthoringParser<'a> {
         }
 
         if lhs_trimmed == "particles" {
-            let value = parse_expr_at(rhs, rhs_abs)?;
-            self.particles = Some(ParticlesDecl { value, span });
-            return Ok(());
+            return Err(ParseError::new("particle models are not supported", span));
         }
 
         if lhs_trimmed == "function" {
@@ -712,18 +685,17 @@ impl<'a> AuthoringParser<'a> {
 
     // ODE input syntax lowers to the existing routes, event scales, and rates.
     // The execution model and simulator do not need a second input mechanism.
-    fn lower_ode_inputs(&mut self, kind: ModelKind) -> Result<(), ParseError> {
-        let model = if kind == ModelKind::Sde { "SDE" } else { "ODE" };
+    fn lower_ode_inputs(&mut self) -> Result<(), ParseError> {
         if let Some(route) = self.routes.values().next() {
             return Err(ParseError::new(
-                format!("{model} inputs belong in the derivative RHS: use `+ bolus(input)` or `+ infusion(input)`, not a route declaration"),
+                "ODE inputs belong in the derivative RHS: use `+ bolus(input)` or `+ infusion(input)`, not a route declaration",
                 route.span,
             ));
         }
         for property in self.route_modifiers.values().flatten() {
             if property.name.text == "bioavailability" {
                 return Err(ParseError::new(
-                    format!("{model} models no longer accept `fa(input)`; multiply `bolus(input)` by the scale in the derivative RHS"),
+                "ODE models no longer accept `fa(input)`; multiply `bolus(input)` by the scale in the derivative RHS",
                     property.span,
                 ));
             }
@@ -1071,22 +1043,6 @@ impl<'a> AuthoringParser<'a> {
                 );
                 self.derivative_statements.push(stmt);
             }
-            "noise" => {
-                let place = parse_place_at(call.argument, call.argument_start)?;
-                self.note_equation_target(format!("noise({})", self.place_key(&place)), span)?;
-                let rhs = parse_surface_rhs(rhs, rhs_abs)?;
-                let stmt = build_assignment_statement(
-                    AssignTarget {
-                        span,
-                        kind: AssignTargetKind::Call {
-                            callee: Ident::new("noise", call.callee.span),
-                            args: vec![place_to_expr(&place)],
-                        },
-                    },
-                    rhs,
-                );
-                self.diffusion_statements.push(stmt);
-            }
             "init" => {
                 let place = parse_place_at(call.argument, call.argument_start)?;
                 self.note_equation_target(format!("init({})", self.place_key(&place)), span)?;
@@ -1129,49 +1085,6 @@ impl<'a> AuthoringParser<'a> {
             }
         }
         Ok(())
-    }
-
-    fn determine_kind(&self, module_span: Span) -> Result<ModelKind, ParseError> {
-        let inferred = if !self.diffusion_statements.is_empty() || self.particles.is_some() {
-            ModelKind::Sde
-        } else if self.analytical.is_some() {
-            ModelKind::Analytical
-        } else {
-            ModelKind::Ode
-        };
-
-        let kind = self.explicit_kind.map(|(kind, _)| kind).unwrap_or(inferred);
-        let kind_span = self
-            .explicit_kind
-            .map(|(_, span)| span)
-            .unwrap_or(module_span);
-
-        if matches!(kind, ModelKind::Analytical)
-            && (!self.diffusion_statements.is_empty() || self.particles.is_some())
-        {
-            return Err(ParseError::new(
-                "analytical models cannot declare particles or noise equations",
-                kind_span,
-            ));
-        }
-
-        if matches!(kind, ModelKind::Ode) && !self.diffusion_statements.is_empty() {
-            return Err(ParseError::new(
-                "ODE models cannot declare `noise(...)` equations",
-                self.diffusion_statements[0].span,
-            ));
-        }
-
-        if matches!(kind, ModelKind::Sde) {
-            if let Some(analytical) = &self.analytical {
-                return Err(ParseError::new(
-                    "SDE models cannot declare an analytical structure",
-                    analytical.span,
-                ));
-            }
-        }
-
-        Ok(kind)
     }
 
     fn validate_output_target(&self, output: &Ident) -> Result<(), ParseError> {
@@ -2112,7 +2025,7 @@ fn find_top_level_keyword(src: &str, keyword: &str) -> Option<usize> {
     None
 }
 
-const MODEL_KINDS: &[&str] = &["ode", "analytical", "sde"];
+const MODEL_KINDS: &[&str] = &["ode", "analytical"];
 
 const DECLARATION_HEADERS: &[&str] = &[
     "name",
@@ -2123,7 +2036,6 @@ const DECLARATION_HEADERS: &[&str] = &[
     "states",
     "derived",
     "outputs",
-    "particles",
     "structure",
 ];
 

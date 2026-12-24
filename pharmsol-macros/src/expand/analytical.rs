@@ -48,7 +48,8 @@ pub(crate) fn expand(input: AnalyticalInput) -> syn::Result<TokenStream2> {
         &input.covariates,
         &input.derived,
     )?;
-    let eq = expand_runtime(&function_spec.runtime_path, projection.kind());
+    let eq = &function_spec.runtime_path;
+    let project = expand_projection(projection.kind());
 
     let out = expand_out(
         &input.out,
@@ -124,6 +125,7 @@ pub(crate) fn expand(input: AnalyticalInput) -> syn::Result<TokenStream2> {
             #init,
             #out,
         )
+        #project
         .with_nstates(#nstates)
         .with_ndrugs(#ndrugs)
         .with_nout(#nout)
@@ -205,91 +207,39 @@ fn expand_derive(
     }
 }
 
-fn expand_runtime(
-    runtime_path: &TokenStream2,
-    projection: &AnalyticalStructureInputKind,
-) -> TokenStream2 {
-    match projection {
-        AnalyticalStructureInputKind::AllPrimary { identity: true, .. } => runtime_path.clone(),
-        AnalyticalStructureInputKind::AllPrimary { indices, .. } => {
-            let projected = indices.iter().map(|index| quote! { __pharmsol_p[#index] });
-            quote! {{
-                let __pharmsol_eq: fn(
-                    &::pharmsol::simulator::V,
-                    &::pharmsol::simulator::V,
-                    f64,
-                    &::pharmsol::simulator::V,
-                    &::pharmsol::data::Covariates,
-                ) -> ::pharmsol::simulator::V = |
-                    __pharmsol_x: &::pharmsol::simulator::V,
-                    __pharmsol_p: &::pharmsol::simulator::V,
-                    __pharmsol_t: f64,
-                    __pharmsol_rateiv: &::pharmsol::simulator::V,
-                    __pharmsol_cov: &::pharmsol::data::Covariates,
-                | {
-                    let __pharmsol_projected = ::pharmsol::__macro_support::vector_from_values(vec![#(#projected),*]);
-                    #runtime_path(__pharmsol_x, &__pharmsol_projected, __pharmsol_t, __pharmsol_rateiv, __pharmsol_cov)
-                };
-                __pharmsol_eq
-            }}
-        }
-        AnalyticalStructureInputKind::AllDerived { indices, .. } => {
-            let projected = indices
-                .iter()
-                .map(|index| quote! { __pharmsol_derived[#index] });
-            quote! {{
-                let __pharmsol_eq: fn(
-                    &::pharmsol::simulator::V,
-                    &::pharmsol::simulator::V,
-                    f64,
-                    &::pharmsol::simulator::V,
-                    &::pharmsol::data::Covariates,
-                ) -> ::pharmsol::simulator::V = |
-                    __pharmsol_x: &::pharmsol::simulator::V,
-                    __pharmsol_p: &::pharmsol::simulator::V,
-                    __pharmsol_t: f64,
-                    __pharmsol_rateiv: &::pharmsol::simulator::V,
-                    __pharmsol_cov: &::pharmsol::data::Covariates,
-                | {
-                    let __pharmsol_derived = __pharmsol_derive(__pharmsol_p, __pharmsol_t, __pharmsol_cov);
-                    let __pharmsol_projected = ::pharmsol::__macro_support::vector_from_values(vec![#(#projected),*]);
-                    #runtime_path(__pharmsol_x, &__pharmsol_projected, __pharmsol_t, __pharmsol_rateiv, __pharmsol_cov)
-                };
-                __pharmsol_eq
-            }}
-        }
-        AnalyticalStructureInputKind::Mixed { bindings } => {
-            let projected = bindings.iter().map(|binding| match binding.source {
-                AnalyticalStructureInputSource::Primary => {
-                    let index = binding.index;
-                    quote! { __pharmsol_p[#index] }
+fn expand_projection(projection: &AnalyticalStructureInputKind) -> TokenStream2 {
+    use AnalyticalStructureInputKind::*;
+    let values: Vec<_> = match projection {
+        AllPrimary { identity: true, .. } => return quote! {},
+        AllPrimary { indices, .. } => indices
+            .iter()
+            .map(|j| quote! { __pharmsol_p[#j] })
+            .collect(),
+        AllDerived { indices, .. } => indices
+            .iter()
+            .map(|j| quote! { __pharmsol_derived[#j] })
+            .collect(),
+        Mixed { bindings } => bindings
+            .iter()
+            .map(|binding| {
+                let j = binding.index;
+                match binding.source {
+                    AnalyticalStructureInputSource::Primary => quote! { __pharmsol_p[#j] },
+                    AnalyticalStructureInputSource::Derived => quote! { __pharmsol_derived[#j] },
                 }
-                AnalyticalStructureInputSource::Derived => {
-                    let index = binding.index;
-                    quote! { __pharmsol_derived[#index] }
-                }
-            });
-            quote! {{
-                let __pharmsol_eq: fn(
-                    &::pharmsol::simulator::V,
-                    &::pharmsol::simulator::V,
-                    f64,
-                    &::pharmsol::simulator::V,
-                    &::pharmsol::data::Covariates,
-                ) -> ::pharmsol::simulator::V = |
-                    __pharmsol_x: &::pharmsol::simulator::V,
-                    __pharmsol_p: &::pharmsol::simulator::V,
-                    __pharmsol_t: f64,
-                    __pharmsol_rateiv: &::pharmsol::simulator::V,
-                    __pharmsol_cov: &::pharmsol::data::Covariates,
-                | {
-                    let __pharmsol_derived = __pharmsol_derive(__pharmsol_p, __pharmsol_t, __pharmsol_cov);
-                    let __pharmsol_projected = ::pharmsol::__macro_support::vector_from_values(vec![#(#projected),*]);
-                    #runtime_path(__pharmsol_x, &__pharmsol_projected, __pharmsol_t, __pharmsol_rateiv, __pharmsol_cov)
-                };
-                __pharmsol_eq
-            }}
+            })
+            .collect(),
+    };
+    let derive = (!matches!(projection, AllPrimary { .. })).then(|| {
+        quote! {
+            let __pharmsol_derived = __pharmsol_derive(__pharmsol_p, __pharmsol_t, __pharmsol_cov);
         }
+    });
+    quote! {
+        .__with_projection(|__pharmsol_p, __pharmsol_t, __pharmsol_cov| {
+            #derive
+            ::pharmsol::__macro_support::vector_from_values(::std::vec![#(#values),*])
+        })
     }
 }
 

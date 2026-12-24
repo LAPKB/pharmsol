@@ -55,15 +55,14 @@
 
 use std::fmt;
 
-use ndarray::Array2;
 use thiserror::Error;
 
 use super::jit::{compile_execution_model_to_jit, JitCompileError};
-use super::model::{RuntimeAnalyticalModel, RuntimeOdeModel, RuntimeSdeModel};
+use super::model::{RuntimeAnalyticalModel, RuntimeOdeModel};
 use super::model_info::RuntimeModelInfo;
 use crate::{
-    simulator::likelihood::{Prediction, SubjectPredictions},
-    Equation, Parameters, PharmsolError, Subject, ValidatedModelMetadata,
+    simulator::predictions::SubjectPredictions, Equation, Parameters, PharmsolError, Subject,
+    ValidatedModelMetadata,
 };
 use pharmsol_dsl::{
     analyze_module, compile_analyzed_model, parse_module, AnalysisError, CompileError, Diagnostic,
@@ -71,41 +70,21 @@ use pharmsol_dsl::{
 };
 
 /// Backend-neutral prediction output from a compiled runtime model.
-///
-/// ODE and analytical models return subject predictions. SDE models return the
-/// particle matrix used by the stochastic workflow.
 #[derive(Clone, Debug)]
 pub enum RuntimePredictions {
     Subject(SubjectPredictions),
-    Particles(Array2<Prediction>),
 }
 
 impl RuntimePredictions {
     pub fn as_subject(&self) -> Option<&SubjectPredictions> {
         match self {
             Self::Subject(predictions) => Some(predictions),
-            Self::Particles(_) => None,
-        }
-    }
-
-    pub fn as_particles(&self) -> Option<&Array2<Prediction>> {
-        match self {
-            Self::Particles(predictions) => Some(predictions),
-            Self::Subject(_) => None,
         }
     }
 
     pub fn into_subject(self) -> Option<SubjectPredictions> {
         match self {
             Self::Subject(predictions) => Some(predictions),
-            Self::Particles(_) => None,
-        }
-    }
-
-    pub fn into_particles(self) -> Option<Array2<Prediction>> {
-        match self {
-            Self::Particles(predictions) => Some(predictions),
-            Self::Subject(_) => None,
         }
     }
 }
@@ -113,12 +92,11 @@ impl RuntimePredictions {
 /// Executable runtime model returned by the compile entrypoints.
 ///
 /// This type hides the model kind and keeps the prediction entrypoint the
-/// same across ODE, analytical, and SDE models.
+/// same across ODE and analytical models.
 #[derive(Clone, Debug)]
 pub enum CompiledRuntimeModel {
     Ode(RuntimeOdeModel),
     Analytical(RuntimeAnalyticalModel),
-    Sde(RuntimeSdeModel),
 }
 
 impl CompiledRuntimeModel {
@@ -126,7 +104,6 @@ impl CompiledRuntimeModel {
         match self {
             Self::Ode(model) => model.info(),
             Self::Analytical(model) => model.info(),
-            Self::Sde(model) => model.info(),
         }
     }
 
@@ -138,7 +115,6 @@ impl CompiledRuntimeModel {
         match self {
             Self::Ode(model) => model.metadata(),
             Self::Analytical(model) => model.metadata(),
-            Self::Sde(model) => model.metadata(),
         }
     }
 
@@ -152,7 +128,6 @@ impl CompiledRuntimeModel {
             Self::Analytical(model) => {
                 RuntimePredictions::Subject(model.predict(subject, parameters)?)
             }
-            Self::Sde(model) => RuntimePredictions::Particles(model.predict(subject, parameters)?),
         })
     }
 }
@@ -218,6 +193,10 @@ impl fmt::Debug for RuntimeError {
 ///
 /// Use this when your input is DSL source text and you want the shortest path
 /// from source to predictions.
+///
+/// With `regions`, the returned ODE or analytical equation retains the exact
+/// text for `Equation::regional_source` when the module contains one model.
+/// The regional compiler checks which operations it can enclose.
 pub fn compile_module_source_to_runtime(
     source: &str,
     model_name: Option<&str>,
@@ -246,12 +225,25 @@ pub fn compile_module_source_to_runtime(
 
     let execution = compile_analyzed_model(model)
         .map_err(|error| RuntimeError::Lowering(error.with_source(source)))?;
-    compile_execution_model_to_runtime(&execution, event_callback).map_err(|error| {
-        if let RuntimeError::Jit(error) = error {
-            return RuntimeError::Jit(error.with_source(source));
+    let compiled =
+        compile_execution_model_to_runtime(&execution, event_callback).map_err(|error| {
+            if let RuntimeError::Jit(error) = error {
+                return RuntimeError::Jit(error.with_source(source));
+            }
+            error
+        })?;
+    // The regional compiler accepts one model and has no model selector.
+    // Keep the original text so it can bound the arithmetic before folding.
+    #[cfg(feature = "regions")]
+    if analyzed.models.len() == 1 {
+        let mut compiled = compiled;
+        match &mut compiled {
+            CompiledRuntimeModel::Ode(model) => model.retain_dsl_source(source),
+            CompiledRuntimeModel::Analytical(model) => model.retain_dsl_source(source),
         }
-        error
-    })
+        return Ok(compiled);
+    }
+    Ok(compiled)
 }
 
 /// Compile a compiled execution model to an executable runtime model.
@@ -277,7 +269,7 @@ pub fn compile_execution_model_to_runtime(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dsl::compile_sde_model_to_jit;
+    use crate::dsl::compile_analytical_model_to_jit;
     use crate::test_fixtures::STRUCTURED_BLOCK_CORPUS;
     use crate::PharmsolError;
     use crate::SubjectBuilderExt;
@@ -407,6 +399,89 @@ out(cp) = central / v ~ continuous()
     fn compile_runtime_model(source: &str, model_name: &str) -> CompiledRuntimeModel {
         compile_module_source_to_runtime(source, Some(model_name), |_, _| {})
             .expect("compile jit runtime model")
+    }
+
+    #[cfg(feature = "regions")]
+    mod regional_source {
+        use super::*;
+        use crate::{Cache, Predictions};
+
+        const ANALYTICAL: &str = r#"
+name = decay
+kind = analytical
+params = ke, v
+states = central
+outputs = cp
+bolus(oral) -> central
+structure = one_compartment
+out(cp) = central / v
+"#;
+
+        fn check_source(model: &impl Equation, expected: &str, route: &str) {
+            let source = model.regional_source().unwrap();
+            assert_eq!(source, expected);
+            let subject = Subject::builder("p")
+                .bolus(0.0, 1.0, route)
+                .observation(1.0, 0.5, "cp")
+                .build();
+            let predictions = model
+                .predict(&subject, &[0.2, 1.0])
+                .unwrap()
+                .get_predictions();
+            assert_eq!(predictions.len(), 1);
+            assert!(predictions[0].prediction().is_finite());
+        }
+
+        #[test]
+        fn single_ode_owns_its_source_until_the_model_is_replaced() {
+            let mut input = NUMERIC_ROUTE_LABELS_RUNTIME_DSL.to_owned();
+            let CompiledRuntimeModel::Ode(model) =
+                compile_module_source_to_runtime(&input, None, |_, _| {}).unwrap()
+            else {
+                panic!("expected an ODE");
+            };
+            input.clear();
+            let mut edited = model.clone().disable_cache().with_tolerances(1e-8, 1e-9);
+            check_source(&edited, NUMERIC_ROUTE_LABELS_RUNTIME_DSL, "10");
+            let execution =
+                pharmsol_dsl::compile_model(MULTI_DIGIT_OUTPUT_ORDER_RUNTIME_DSL).unwrap();
+            let replacement = crate::dsl::compile_ode_model_to_jit(&execution).unwrap();
+            assert_eq!(replacement.regional_source(), None);
+            *edited.model_mut() = replacement.model().clone();
+            assert_eq!(edited.regional_source(), None);
+            assert_eq!(
+                model.regional_source(),
+                Some(NUMERIC_ROUTE_LABELS_RUNTIME_DSL)
+            );
+        }
+
+        #[test]
+        fn named_single_analytical_source_belongs_to_the_original_driver() {
+            let CompiledRuntimeModel::Analytical(model) =
+                compile_runtime_model(ANALYTICAL, "decay")
+            else {
+                panic!("expected an analytical model");
+            };
+            let mut edited = model.clone().with_cache_capacity(8);
+            check_source(&edited, ANALYTICAL, "oral");
+            let different_driver = RuntimeOdeModel::from_model(model.model().clone());
+            assert_eq!(different_driver.regional_source(), None);
+            let _ = edited.model_mut();
+            assert_eq!(edited.regional_source(), None);
+            assert_eq!(model.regional_source(), Some(ANALYTICAL));
+        }
+
+        #[test]
+        fn explicit_selection_from_a_multi_model_module_has_no_single_source() {
+            for name in ["one_cmt_oral_iv", "one_cmt_abs"] {
+                match compile_runtime_model(corpus_source(), name) {
+                    CompiledRuntimeModel::Ode(model) => assert_eq!(model.regional_source(), None),
+                    CompiledRuntimeModel::Analytical(model) => {
+                        assert_eq!(model.regional_source(), None)
+                    }
+                }
+            }
+        }
     }
 
     fn compiled_route_input_index(model: &CompiledRuntimeModel, name: &str) -> Option<usize> {
@@ -789,8 +864,8 @@ out(cp) = central / v ~ continuous()
         let source = corpus_source();
         let model = corpus_model("one_cmt_oral_iv");
         let error = RuntimeError::from(
-            compile_sde_model_to_jit(&model)
-                .expect_err("ODE model should not compile through the SDE JIT entrypoint")
+            compile_analytical_model_to_jit(&model)
+                .expect_err("ODE model should not compile through the analytical JIT entrypoint")
                 .with_source(source),
         );
 
@@ -799,13 +874,13 @@ out(cp) = central / v ~ continuous()
             .expect("runtime should expose jit diagnostic");
         assert_eq!(diagnostic.phase, DiagnosticPhase::Backend);
         assert_eq!(diagnostic.code, DSL_BACKEND_GENERIC);
-        assert!(diagnostic.message.contains("not an SDE model"));
+        assert!(diagnostic.message.contains("not an analytical model"));
 
         let rendered = error
             .render_diagnostic(source)
             .expect("rendered backend diagnostic");
         assert!(rendered.contains("error[DSL4000]"), "{}", rendered);
-        assert!(rendered.contains("not an SDE model"), "{}", rendered);
+        assert!(rendered.contains("not an analytical model"), "{}", rendered);
 
         let report = error
             .diagnostic_report("model.dsl")

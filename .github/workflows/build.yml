@@ -67,6 +67,13 @@ jobs:
       - name: Run tests (default features)
         run: cargo test
 
+      - name: Check DSL without native regional libraries
+        run: cargo check --features dsl
+
+      - name: Verify the three release archives with default features
+        if: runner.os == 'Linux'
+        run: cargo package --workspace
+
       - name: Run tests (all features)
         run: cargo test --all-features
 

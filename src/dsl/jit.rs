@@ -12,7 +12,7 @@ pub use super::artifact::CompiledModelFunction;
 use super::artifact::RuntimeExecutionArtifact;
 #[cfg(test)]
 use super::artifact::{estimate_effect_2_callback, estimate_effect_3_callback};
-use super::model::{RuntimeAnalyticalModel, RuntimeOdeModel, RuntimeSdeModel};
+use super::model::{RuntimeAnalyticalModel, RuntimeOdeModel};
 use super::model_info::RuntimeModelInfo;
 use super::runtime::CompiledRuntimeModel;
 use pharmsol_dsl::execution::{
@@ -322,24 +322,6 @@ pub fn compile_execution_artifact(
         model,
         ModelFunctionKind::Init,
     )?;
-    let drift = compile_role_function(
-        &mut module,
-        &mut ctx,
-        &mut builder_context,
-        ptr_ty,
-        externs,
-        model,
-        ModelFunctionKind::Drift,
-    )?;
-    let diffusion = compile_role_function(
-        &mut module,
-        &mut ctx,
-        &mut builder_context,
-        ptr_ty,
-        externs,
-        model,
-        ModelFunctionKind::Diffusion,
-    )?;
     let route_lag = compile_role_function(
         &mut module,
         &mut ctx,
@@ -369,8 +351,6 @@ pub fn compile_execution_artifact(
         dynamics.map(|id| function_pointer(&mut module, id)),
         function_pointer(&mut module, outputs),
         init.map(|id| function_pointer(&mut module, id)),
-        drift.map(|id| function_pointer(&mut module, id)),
-        diffusion.map(|id| function_pointer(&mut module, id)),
         route_lag.map(|id| function_pointer(&mut module, id)),
         route_bioavailability.map(|id| function_pointer(&mut module, id)),
         module,
@@ -548,8 +528,6 @@ fn function_kind_name(role: ModelFunctionKind) -> &'static str {
         ModelFunctionKind::Dynamics => "dynamics",
         ModelFunctionKind::Outputs => "outputs",
         ModelFunctionKind::Init => "init",
-        ModelFunctionKind::Drift => "drift",
-        ModelFunctionKind::Diffusion => "diffusion",
         ModelFunctionKind::RouteLag => "route_lag",
         ModelFunctionKind::RouteBioavailability => "route_bioavailability",
         ModelFunctionKind::Analytical => "analytical",
@@ -703,8 +681,7 @@ fn store_target(
             Ok(())
         }
         ExecutionTargetKind::StateInit(state_ref)
-        | ExecutionTargetKind::StateDerivative(state_ref)
-        | ExecutionTargetKind::StateNoise(state_ref) => {
+        | ExecutionTargetKind::StateDerivative(state_ref) => {
             store_state_ref(builder, env, env.args.out, state_ref, value.value)
         }
     }
@@ -1371,7 +1348,6 @@ pub fn compile_execution_model_to_jit(
         ModelKind::Analytical => Ok(CompiledRuntimeModel::Analytical(
             compile_analytical_model_to_jit(model)?,
         )),
-        ModelKind::Sde => Ok(CompiledRuntimeModel::Sde(compile_sde_model_to_jit(model)?)),
     }
 }
 
@@ -1415,36 +1391,15 @@ pub fn compile_analytical_model_to_jit(
     .map_err(|error| JitCompileError::new(error.to_string(), Some(model.span)))
 }
 
-/// Compile an SDE execution model to the native in-process JIT backend.
-pub fn compile_sde_model_to_jit(
-    model: &ExecutionModel,
-) -> Result<RuntimeSdeModel, JitCompileError> {
-    if model.kind != ModelKind::Sde {
-        return Err(JitCompileError::new(
-            format!(
-                "model `{}` is {:?}, not an SDE model",
-                model.name, model.kind
-            ),
-            Some(model.span),
-        ));
-    }
-    RuntimeSdeModel::compiled(
-        RuntimeModelInfo::from_execution_model(model),
-        compile_execution_artifact(model)?,
-    )
-    .map_err(|error| JitCompileError::new(error.to_string(), Some(model.span)))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::equation::ode::{ExplicitRkTableau, OdeSolver};
     use crate::simulator::equation::analytical::one_compartment_with_absorption;
-    use crate::simulator::equation::{Equation, Predictions as PredictionTrait};
+    use crate::simulator::equation::Equation;
     use crate::test_fixtures::STRUCTURED_BLOCK_CORPUS;
-    use crate::{equation, Parameters, Subject, SubjectBuilderExt, ODE, SDE};
+    use crate::{equation, Parameters, Subject, SubjectBuilderExt, ODE};
     use approx::assert_relative_eq;
-    use diffsol::Vector;
     use pharmsol_dsl::execution::BufferLayout;
 
     fn load_corpus_model(name: &str) -> ExecutionModel {
@@ -1463,18 +1418,18 @@ mod tests {
     fn jit_compile_error_exposes_backend_diagnostic_report() {
         let source = STRUCTURED_BLOCK_CORPUS;
         let model = load_corpus_model("one_cmt_oral_iv");
-        let error = compile_sde_model_to_jit(&model)
-            .expect_err("ODE model should not compile through the SDE JIT entrypoint")
+        let error = compile_analytical_model_to_jit(&model)
+            .expect_err("ODE model should not compile through the analytical JIT entrypoint")
             .with_source(source);
 
         let diagnostic = error.diagnostic();
         assert_eq!(diagnostic.phase, pharmsol_dsl::DiagnosticPhase::Backend);
         assert_eq!(diagnostic.code, pharmsol_dsl::DSL_BACKEND_GENERIC);
-        assert!(diagnostic.message.contains("not an SDE model"));
+        assert!(diagnostic.message.contains("not an analytical model"));
 
         let rendered = error.render(source);
         assert!(rendered.contains("error[DSL4000]"), "{}", rendered);
-        assert!(rendered.contains("not an SDE model"), "{}", rendered);
+        assert!(rendered.contains("not an analytical model"), "{}", rendered);
 
         let report = error.diagnostic_report("model.dsl");
         assert_eq!(report.source.name, "model.dsl");
@@ -2433,193 +2388,6 @@ model analytical_mixed {
             .predictions()
             .iter()
             .zip(reference_predictions.predictions())
-        {
-            assert_relative_eq!(
-                jit_pred.prediction(),
-                reference_pred.prediction(),
-                max_relative = 1e-4
-            );
-        }
-    }
-
-    #[test]
-    fn jit_and_native_sde_particle_filters_agree() {
-        use crate::{AssayErrorModel, AssayErrorModels, ErrorPoly};
-
-        let model = load_corpus_model("vanco_sde");
-        let jit = compile_sde_model_to_jit(&model)
-            .expect("compile jit sde model")
-            .with_particles(64);
-        let native = SDE::new(
-            |x, p, _t, dx, _rateiv, _cov| {
-                let ka = p[0];
-                let ke0 = p[1];
-                let kcp = p[2];
-                let kpc = p[3];
-                dx[0] = -ka * x[0];
-                dx[1] = ka * x[0] - (x[3] + kcp) * x[1] + kpc * x[2];
-                dx[2] = kcp * x[1] - kpc * x[2];
-                dx[3] = -x[3] + ke0;
-            },
-            |p, sigma| {
-                sigma.fill(0.0);
-                sigma[3] = p[5];
-            },
-            |_p, _t, _cov| std::collections::HashMap::new(),
-            |_p, _t, _cov| std::collections::HashMap::new(),
-            |p, _t, _cov, x| {
-                x[3] = p[1];
-            },
-            |x, p, t, cov, y| {
-                let wt: f64 = cov
-                    .get_covariate("wt")
-                    .map(|values| values.interpolate(t).unwrap())
-                    .unwrap();
-                y[0] = x[1] / (p[4] * wt);
-            },
-            64,
-        )
-        .with_nstates(4)
-        .with_ndrugs(1)
-        .with_nout(1)
-        .with_metadata(
-            equation::metadata::new("vanco_sde")
-                .kind(equation::ModelKind::Sde)
-                .parameters(["ka", "ke0", "kcp", "kpc", "vol", "ske"])
-                .covariates([equation::Covariate::locf("wt")])
-                .states(["depot", "central", "peripheral", "ke_latent"])
-                .outputs(["cp"])
-                .route(equation::Route::bolus("oral").to_state("depot"))
-                .particles(64),
-        )
-        .expect("native metadata validates");
-
-        // One subject for both, so both draw the same random streams.
-        let subject = Subject::builder("sde")
-            .covariate("wt", 0.0, 70.0)
-            .bolus(0.0, 80.0, "oral")
-            .observation(0.5, 0.04, "cp")
-            .observation(1.0, 0.05, "cp")
-            .observation(2.0, 0.045, "cp")
-            .observation(4.0, 0.03, "cp")
-            .build();
-        let error_models = AssayErrorModels::new()
-            .add(
-                "cp",
-                AssayErrorModel::additive(ErrorPoly::new(0.01, 0.0, 0.0, 0.0), 0.0),
-            )
-            .unwrap();
-        let support = [1.1, 0.2, 0.12, 0.08, 15.0, 0.3];
-
-        let jit_ll = jit
-            .log_likelihood(&subject, &support, &error_models)
-            .expect("jit particle filter");
-        let native_ll = native
-            .log_likelihood(&subject, &support, &error_models)
-            .expect("native particle filter");
-        assert!(jit_ll.is_finite());
-        assert_relative_eq!(jit_ll, native_ll, max_relative = 1e-6);
-    }
-
-    #[test]
-    fn jit_sde_wrapper_matches_zero_diffusion_reference() {
-        let model = load_corpus_model("vanco_sde");
-        let jit = compile_sde_model_to_jit(&model)
-            .expect("compile jit sde model")
-            .with_particles(64);
-
-        let oral = jit
-            .info()
-            .routes
-            .iter()
-            .find(|route| route.name == "oral")
-            .map(|route| route.index)
-            .expect("oral route");
-        let cp = jit
-            .info()
-            .outputs
-            .iter()
-            .find(|output| output.name == "cp")
-            .map(|output| output.index)
-            .expect("cp output");
-        assert_eq!(oral, 0);
-        assert_eq!(cp, 0);
-
-        let jit_subject = Subject::builder("sde")
-            .covariate("wt", 0.0, 70.0)
-            .bolus(0.0, 80.0, "oral")
-            .missing_observation(0.5, "cp")
-            .missing_observation(1.0, "cp")
-            .missing_observation(2.0, "cp")
-            .missing_observation(4.0, "cp")
-            .build();
-
-        let reference_subject = Subject::builder("sde")
-            .covariate("wt", 0.0, 70.0)
-            .bolus(0.0, 80.0, 0)
-            .missing_observation(0.5, 0)
-            .missing_observation(1.0, 0)
-            .missing_observation(2.0, 0)
-            .missing_observation(4.0, 0)
-            .build();
-
-        let support = Parameters::with_model(
-            &jit,
-            [
-                ("ka", 1.1),
-                ("ke0", 0.2),
-                ("kcp", 0.12),
-                ("kpc", 0.08),
-                ("vol", 15.0),
-                ("ske", 0.0),
-            ],
-        )
-        .expect("valid named parameters");
-        let jit_predictions = jit
-            .predict(&jit_subject, &support)
-            .expect("jit sde predictions");
-
-        let reference = SDE::new(
-            |x, p, _t, dx, _rateiv, _cov| {
-                let ka = p[0];
-                let ke0 = p[1];
-                let kcp = p[2];
-                let kpc = p[3];
-                dx[0] = -ka * x[0];
-                dx[1] = ka * x[0] - (x[3] + kcp) * x[1] + kpc * x[2];
-                dx[2] = kcp * x[1] - kpc * x[2];
-                dx[3] = -x[3] + ke0;
-            },
-            |p, sigma| {
-                sigma.fill(0.0);
-                sigma[3] = p[5];
-            },
-            |_p, _t, _cov| std::collections::HashMap::new(),
-            |_p, _t, _cov| std::collections::HashMap::new(),
-            |p, _t, _cov, x| {
-                x[3] = p[1];
-            },
-            |x, p, t, cov, y| {
-                let wt: f64 = cov
-                    .get_covariate("wt")
-                    .map(|values| values.interpolate(t).unwrap())
-                    .unwrap();
-                y[0] = x[1] / (p[4] * wt);
-            },
-            64,
-        )
-        .with_nstates(4)
-        .with_ndrugs(1)
-        .with_nout(1);
-
-        let reference_predictions = reference
-            .predict(&reference_subject, &support)
-            .expect("reference sde predictions");
-
-        for (jit_pred, reference_pred) in jit_predictions
-            .get_predictions()
-            .iter()
-            .zip(reference_predictions.get_predictions())
         {
             assert_relative_eq!(
                 jit_pred.prediction(),

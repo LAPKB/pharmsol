@@ -1,11 +1,10 @@
 //! Model functions shared by every equation family.
 //!
-//! An equation family ([`ODE`](super::ODE), [`Analytical`](super::Analytical),
-//! [`SDE`](super::SDE)) decides *how* a model is advanced through time. A
+//! An equation family ([`ODE`](super::ODE) or [`Analytical`](super::Analytical))
+//! decides *how* a model is advanced through time. A
 //! [`Model`] supplies *what* is evaluated along the way: initial state, doses,
 //! lag and bioavailability, and outputs. Each family adds its own trait on top
-//! ([`OdeModel`](super::OdeModel), [`AnalyticalModel`](super::AnalyticalModel),
-//! [`SdeModel`](super::SdeModel)).
+//! ([`OdeModel`](super::OdeModel) or [`AnalyticalModel`](super::AnalyticalModel)).
 //!
 //! Handwritten closure models and DSL-compiled models implement the same
 //! traits, so both run through the same family driver.
@@ -15,8 +14,7 @@ use std::fmt::Debug;
 use thiserror::Error;
 
 use crate::{
-    data::event::SameTimeOrder,
-    data::{Covariates, Event, InputLabel, Observation, Occasion, OutputLabel},
+    data::{Covariates, Event, InputLabel, Occasion, OutputLabel},
     simulator::V,
     PharmsolError,
 };
@@ -178,63 +176,8 @@ pub(crate) fn resolve_output<M: Model>(
     Ok(outeq)
 }
 
-/// An infusion with its input resolved to a dense index.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct InfusionDose {
-    pub(crate) time: f64,
-    pub(crate) duration: f64,
-    pub(crate) amount: f64,
-    pub(crate) input: usize,
-}
-
-impl InfusionDose {
-    pub(crate) fn end(&self) -> f64 {
-        self.time + self.duration
-    }
-
-    pub(crate) fn rate(&self) -> f64 {
-        self.amount / self.duration
-    }
-}
-
-/// One event of an occasion with its labels resolved, ready to simulate.
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum Step<'a> {
-    Bolus {
-        time: f64,
-        input: usize,
-        amount: f64,
-    },
-    Infusion(InfusionDose),
-    Observation {
-        observation: &'a Observation,
-        outeq: usize,
-    },
-}
-
-impl Step<'_> {
-    pub(crate) fn time(&self) -> f64 {
-        match self {
-            Step::Bolus { time, .. } => *time,
-            Step::Infusion(infusion) => infusion.time,
-            Step::Observation { observation, .. } => observation.time(),
-        }
-    }
-
-    fn same_time_order(&self) -> SameTimeOrder {
-        match self {
-            Step::Observation { .. } => SameTimeOrder::Observation,
-            Step::Bolus { .. } => SameTimeOrder::Bolus,
-            Step::Infusion(_) => SameTimeOrder::Infusion,
-        }
-    }
-}
-
-/// The steps of one occasion, plus its infusions for rate lookups.
-pub(crate) struct Schedule<'a> {
-    pub(crate) steps: Vec<Step<'a>>,
-    pub(crate) infusions: Vec<InfusionDose>,
-}
+use super::schedule::order_steps;
+pub(crate) use super::schedule::{InfusionDose, Schedule, Step};
 
 /// Turn an occasion's events into the schedule a family driver runs.
 ///
@@ -271,7 +214,7 @@ pub(crate) fn prepare_occasion<'a, M: Model>(
                     input: resolve_input(model, infusion.input(), RouteKind::Infusion)?,
                 };
                 infusions.push(dose);
-                Step::Infusion(dose)
+                Step::Infusion(infusion)
             }
             Event::Observation(observation) => Step::Observation {
                 observation,
@@ -281,61 +224,8 @@ pub(crate) fn prepare_occasion<'a, M: Model>(
         steps.push(step);
     }
 
-    for step in &steps {
-        check_step(step)?;
-    }
-    steps.sort_by(|a, b| {
-        a.time()
-            .total_cmp(&b.time())
-            .then(a.same_time_order().cmp(&b.same_time_order()))
-    });
+    order_steps(&mut steps)?;
     Ok(Schedule { steps, infusions })
-}
-
-/// Reject a dose no family can simulate: a non-finite time or amount, or
-/// an infusion without a positive, finite duration.
-fn check_step(step: &Step) -> Result<(), PharmsolError> {
-    let invalid = |detail: String| {
-        Err(PharmsolError::OtherError(format!(
-            "invalid event schedule: {detail}"
-        )))
-    };
-    let time = step.time();
-    if !time.is_finite() {
-        return invalid(format!("event time {time:?} is not finite"));
-    }
-    match *step {
-        Step::Bolus { amount, .. } if !amount.is_finite() => invalid(format!(
-            "bolus at t = {time} has non-finite amount {amount:?}"
-        )),
-        Step::Infusion(infusion) if !infusion.amount.is_finite() => invalid(format!(
-            "infusion at t = {time} has non-finite amount {:?}",
-            infusion.amount
-        )),
-        Step::Infusion(infusion) if !(infusion.duration > 0.0 && infusion.duration.is_finite()) => {
-            invalid(format!(
-                "infusion at t = {time} must have a positive, finite duration, got {:?}",
-                infusion.duration
-            ))
-        }
-        Step::Infusion(infusion) => {
-            let (amount, duration) = (infusion.amount, infusion.duration);
-            let rate = infusion.rate();
-            let end = infusion.end();
-            if !rate.is_finite() || (amount != 0.0 && rate == 0.0) {
-                invalid(format!(
-                    "infusion at t = {time} with amount {amount:?} and duration {duration:?} has an unrepresentable rate {rate:?}"
-                ))
-            } else if !end.is_finite() || end <= time {
-                invalid(format!(
-                    "infusion at t = {time} with duration {duration:?} has an end time {end:?} that is not finite or not after its start"
-                ))
-            } else {
-                Ok(())
-            }
-        }
-        _ => Ok(()),
-    }
 }
 
 /// Fill `rates` with the total rate of every infusion running at `time`.
@@ -430,4 +320,26 @@ pub(crate) fn check_dimensions(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn signed_zero_never_reverses_the_predose_observation() {
+        let o = crate::Observation::new(0., Some(1.), "cp", None, 0, crate::Censor::None);
+        let b = Step::Bolus {
+            time: -0.,
+            input: 0,
+            amount: 1.,
+        };
+        let m = Step::Observation {
+            observation: &o,
+            outeq: 0,
+        };
+        let mut steps = [b, m];
+        order_steps(&mut steps).unwrap();
+        assert!(matches!(steps[0], Step::Observation { .. }));
+        assert!(matches!(steps[1], Step::Bolus { .. }));
+    }
 }

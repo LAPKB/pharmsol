@@ -29,6 +29,8 @@ documentation = "https://lapkb.github.io/pharmsol/"
 
 [features]
 default = []
+# Retain equation source and share event ordering with model analysis.
+regions = ["pharmsol-macros/regions"]
 dsl = [
     "dep:cranelift",
     "dep:cranelift-jit",
@@ -55,8 +57,6 @@ diffsol = "=0.20.2"
 diffsol-la = "0.3.1"
 nalgebra = "0.35.0"
 ndarray = { version = "0.17.2", features = ["rayon"] }
-rand = "0.10.1"
-rand_distr = "0.6.0"
 rayon = "1.12.0"
 statrs = "0.19.0"
 argmin = "0.11.0"
@@ -64,7 +64,8 @@ argmin-math = "0.5.1"
 quick_cache = "0.7.0"
 
 [dev-dependencies]
-criterion = { version = "0.8.2", features = ["html_reports"] }
+# Criterion 0.8 builds a C helper for benchmarks.
+criterion = { version = "0.7", features = ["html_reports"] }
 approx = "0.5.1"
 tempfile = "3.27.0"
 

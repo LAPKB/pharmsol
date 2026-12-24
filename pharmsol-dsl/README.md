@@ -56,7 +56,7 @@ shorthand used by the `pharmsol` examples.
 
 ## Dose Inputs
 
-ODE and SDE models take their dose inputs directly in `dx(...)`, so they
+ODE models take their dose inputs directly in `dx(...)`, so they
 need no route declarations:
 
 ```text
@@ -73,7 +73,7 @@ dx(central) = ka * depot - ke * central + rateiv[1]
 ```
 
 A state named `b` or `rateiv` keeps its usual meaning; the alias is then off.
-ODE and SDE models reject route declarations such as `bolus(oral) -> depot`.
+ODE models reject route declarations such as `bolus(oral) -> depot`.
 Analytical models have no `dx(...)` equations, so they are the only models that
 declare routes, and they must declare at least one.
 

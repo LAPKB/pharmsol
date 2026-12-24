@@ -42,8 +42,6 @@ pub struct RuntimeModelInfo {
     pub route_len: usize,
     /// Analytical function metadata when the compiled model is analytical.
     pub analytical: Option<AnalyticalKernel>,
-    /// Particle count when the compiled model is stochastic.
-    pub particles: Option<usize>,
 }
 
 /// Metadata for one compiled covariate.
@@ -171,7 +169,6 @@ impl RuntimeModelInfo {
             output_len: model.layout.output_buffer.len,
             route_len: model.layout.route_buffer.len,
             analytical: model.metadata.analytical,
-            particles: model.metadata.particles,
         }
     }
 }
@@ -185,7 +182,6 @@ fn explicit_route_input_usage(model: &ExecutionModel) -> Vec<bool> {
         .collect::<BTreeMap<_, _>>();
     let Some(function) = (match model.kind {
         ModelKind::Ode => model.function(ModelFunctionKind::Dynamics),
-        ModelKind::Sde => model.function(ModelFunctionKind::Drift),
         ModelKind::Analytical => None,
     }) else {
         return vec![false; model.metadata.routes.len()];

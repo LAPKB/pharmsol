@@ -3,7 +3,7 @@
 //! You can use it to:
 //!
 //! - build PK/PD datasets from dose and observation events
-//! - simulate analytical, ODE, and SDE models
+//! - simulate analytical and ODE models
 //! - run non-compartmental analysis (NCA)
 //! - compile and run models from the pharmsol DSL when the DSL features are enabled
 //!
@@ -66,7 +66,7 @@
 //! | Task | Start Here | Notes |
 //! | --- | --- | --- |
 //! | Build subject data | [`data`] or [`prelude`] | Best when you already know dose times, labels, and observations. |
-//! | Simulate a model written in Rust | [`simulator`] or [`prelude`] | Supports analytical, ODE, and SDE models. |
+//! | Simulate a model written in Rust | [`simulator`] or [`prelude`] | Supports analytical and ODE models. |
 //! | Run NCA | [`nca`] or [`prelude`] | Reuses the same `Subject`, `Occasion`, and `Data` types. |
 //! | Use optimization helpers | [`optimize`] | Intended for advanced workflows. |
 //! | Parse or compile DSL source | `pharmsol::dsl` | Requires the `dsl` feature. |
@@ -99,21 +99,34 @@
 //!
 //! - Start with [`prelude`] if you want one import for the common workflow.
 //! - Open [`data`] if you need to construct subjects or parse input files.
-//! - Open [`simulator`] if you need predictions from analytical, ODE, or SDE models.
+//! - Open [`simulator`] if you need predictions from analytical or ODE models.
 //! - Open [`nca`] if you need exposure and terminal metrics.
 //! - Use `pharmsol::dsl` if the model comes from source text instead of Rust code.
 
-// Lets `ode!`, `analytical!`, and `sde!` expand to `::pharmsol::…` inside this crate too.
+// Lets `ode!` and `analytical!` expand to `::pharmsol::…` inside this crate too.
 extern crate self as pharmsol;
 
 pub mod data;
 #[cfg(feature = "dsl")]
 pub mod dsl;
 pub mod error;
+#[cfg(any(feature = "regions", feature = "dsl"))]
+#[path = "dsl/model_info.rs"]
+mod model_info;
 pub mod nca;
 pub mod optimize;
 mod parameter_order;
 mod parameters;
+/// Model metadata and shared event ordering for deterministic model analysis.
+/// This feature retains the equation source without requiring an interval library.
+#[cfg(feature = "regions")]
+pub mod model_source {
+    pub use crate::model_info::RuntimeModelInfo;
+    pub use crate::simulator::equation::{
+        ode::advance::validate_resolved_ode_schedule,
+        schedule::{order_steps, Step},
+    };
+}
 pub mod simulator;
 #[cfg(all(test, feature = "dsl"))]
 mod test_fixtures;
@@ -123,21 +136,24 @@ pub use crate::data::builder::SubjectBuilderExt;
 pub use crate::data::Interpolation::*;
 pub use crate::data::*;
 pub use crate::optimize::effect::{estimate_effect_2, estimate_effect_3};
-pub use crate::optimize::parameters::ParameterOptimizer;
 pub use crate::simulator::equation::analytical::*;
 pub use crate::simulator::equation::metadata;
 pub use crate::simulator::equation::{
     self,
     ode::{ExplicitRkTableau, OdeSolver, SdirkTableau},
     Analytical, AnalyticalKernel, Cache, Equation, ModelKind, ModelMetadata, ModelMetadataError,
-    NameDomain, Predictions, RouteInputPolicy, RouteKind, ValidatedModelMetadata, ODE, SDE,
+    NameDomain, Predictions, RouteInputPolicy, RouteKind, ValidatedModelMetadata, ODE,
 };
 pub use error::PharmsolError;
 pub use nalgebra::dmatrix;
 pub use parameters::{ParameterError, ParameterOrder, Parameters};
 pub use pharmsol_dsl::effect50;
+#[cfg(not(feature = "regions"))]
 #[doc(hidden)]
-pub use pharmsol_macros::{analytical as __analytical_impl, ode as __ode_impl, sde as __sde_impl};
+pub use pharmsol_macros::{analytical as __analytical_impl, ode as __ode_impl};
+#[cfg(feature = "regions")]
+#[doc(hidden)]
+pub use pharmsol_macros::{retained_analytical as __analytical_impl, retained_ode as __ode_impl};
 pub use std::collections::HashMap;
 
 /// Define an ODE (ordinary differential equation) model.
@@ -148,6 +164,11 @@ pub use std::collections::HashMap;
 /// Write `bolus[oral] * oral_scale` and `infusion[iv] * iv_scale` in the derivative
 /// RHS. The macro uses the existing simulator input vectors; no `routes` or `fa`
 /// field is needed. Use `lag` for delayed bolus inputs.
+///
+/// With the `regions` feature, the same declaration also supplies the equations
+/// for regional evaluation when the model uses supported expressions.
+/// The return type is still [ODE]. Unsupported Rust callbacks keep their native
+/// implementation and return `None` from `Equation::regional_source()`.
 ///
 /// # Fields
 ///
@@ -234,59 +255,6 @@ macro_rules! analytical {
     };
 }
 
-/// Define an SDE (stochastic differential equation) model.
-///
-/// Builds a particle‑based stochastic model with a drift term, a diffusion
-/// term, and a configurable number of particles. The macro generates an `SDE`
-/// value with full metadata.
-///
-/// # Fields
-///
-/// | Field | Required | Description |
-/// |-------|----------|-------------|
-/// | `name` | yes | Model name |
-/// | `params` | yes | Parameter identifiers |
-/// | `covariates` | no | Covariate identifiers |
-/// | `states` | yes | State identifiers |
-/// | `outputs` | yes | Output identifiers |
-/// | `particles` | yes | Number of particles for the simulation |
-/// | `routes` | no | Route declarations |
-/// | `drift` | yes | Closure `\|x, p, t, dx, cov\| { … }` for the deterministic drift |
-/// | `diffusion` | yes | Closure `\|p, sigma\| { … }` setting per‑state diffusion coefficients |
-/// | `lag` | no | Lag‑time closure |
-/// | `fa` | no | Bioavailability closure |
-/// | `init` | no | Initial‑state closure |
-/// | `out` | yes | Output mapping closure |
-/// | `crate` | no | Escape hatch to override the resolved `pharmsol` path |
-///
-/// # Example
-///
-/// ```ignore
-/// let model = sde! {
-///     name: "one_cmt_sde",
-///     params: [ke, sigma_ke, v],
-///     states: [central],
-///     outputs: [cp],
-///     particles: 16,
-///     routes: [infusion(iv) -> central],
-///     drift: |x, _p, _t, dx, _cov| {
-///         dx[central] = -ke * x[central];
-///     },
-///     diffusion: |_p, sigma| {
-///         sigma[central] = sigma_ke;
-///     },
-///     out: |x, _p, _t, _cov, y| {
-///         y[cp] = x[central] / v;
-///     },
-/// };
-/// ```
-#[macro_export]
-macro_rules! sde {
-    ($($body:tt)*) => {
-        $crate::__sde_impl! { @pharmsol_crate($crate) $($body)* }
-    };
-}
-
 #[doc(hidden)]
 pub mod __macro_support {
     pub fn vector_from_values(values: Vec<f64>) -> crate::simulator::V {
@@ -329,9 +297,7 @@ pub mod prelude {
     // Data submodule for organized access and backward compatibility
     pub mod data {
         pub use crate::data::{
-            error_model::{AssayErrorModel, AssayErrorModels},
             parser::{read_pmetrics, DataError, DataRow, DataRowBuilder},
-            residual_error::{ResidualErrorModel, ResidualErrorModels},
             Covariates, Data, Event, Occasion, Subject,
         };
     }
@@ -339,9 +305,8 @@ pub mod prelude {
     // Direct data re-exports for convenience
     pub use crate::data::{
         builder::SubjectBuilderExt,
-        error_model::{AssayErrorModel, AssayErrorModels, ErrorPoly},
         event::{AUCMethod, BLQRule, OutputLabel, Route},
-        Covariates, Data, Event, Interpolation, Occasion, Subject,
+        Covariates, Data, ErrorPoly, Event, Interpolation, Occasion, Subject,
     };
 
     // NCA extension traits (provides .nca(), .nca_all(), etc. on data types)
@@ -352,29 +317,25 @@ pub mod prelude {
     // AUC primitives for direct use on raw arrays
     pub use crate::data::auc::{auc, auc_interval, aumc, interpolate_linear};
 
-    #[allow(deprecated)]
     // Simulator submodule for organized access to simulation types.
     pub mod simulator {
         pub use crate::simulator::{
-            cache::{self, PredictionCache, SdeLikelihoodCache, DEFAULT_CACHE_SIZE},
+            cache::{self, PredictionCache, DEFAULT_CACHE_SIZE},
             equation,
             equation::Equation,
-            likelihood::{
-                log_likelihood_batch, log_likelihood_matrix, log_likelihood_subject, log_psi, psi,
-                PopulationPredictions, Prediction, SubjectPredictions,
-            },
+            predictions::{PopulationPredictions, Prediction, SubjectPredictions},
         };
     }
 
     // Direct simulator re-exports for convenience
     pub use crate::simulator::{
-        cache::{PredictionCache, SdeLikelihoodCache, DEFAULT_CACHE_SIZE},
+        cache::{PredictionCache, DEFAULT_CACHE_SIZE},
         equation::{
             self,
             ode::{ExplicitRkTableau, OdeSolver, SdirkTableau},
             Equation,
         },
-        likelihood::{Prediction, SubjectPredictions},
+        predictions::{Prediction, SubjectPredictions},
     };
 
     // Analytical model functions
@@ -408,8 +369,6 @@ pub mod prelude {
     pub use crate::lag;
     #[doc(inline)]
     pub use crate::ode;
-    #[doc(inline)]
-    pub use crate::sde;
 }
 
 #[macro_export]
@@ -430,9 +389,9 @@ macro_rules! fetch_params {
 macro_rules! fetch_cov {
     ($cov:expr, $t:expr, $($name:ident),*) => {
         $(
-            let $name = match $cov.get_covariate(stringify!($name)) {
+            let $name = match $cov.get_covariate(::core::stringify!($name)) {
                 Some(cov) => cov.interpolate($t).unwrap(),
-                None => panic!("Covariate {} not found", stringify!($name)),
+                None => panic!("Covariate {} not found", ::core::stringify!($name)),
             };
 
         )*
@@ -442,14 +401,14 @@ macro_rules! fetch_cov {
 #[macro_export]
 macro_rules! lag {
     ($($k:expr => $v:expr),* $(,)?) => {{
-        core::convert::From::from([$(($k, $v),)*])
+        ::core::convert::From::from([$(($k, $v),)*])
     }};
 }
 
 #[macro_export]
 macro_rules! fa {
     ($($k:expr => $v:expr),* $(,)?) => {{
-        core::convert::From::from([$(($k, $v),)*])
+        ::core::convert::From::from([$(($k, $v),)*])
     }};
 }
 

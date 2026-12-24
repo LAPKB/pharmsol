@@ -8,8 +8,6 @@ use pharmsol::equation::{
     self, AnalyticalKernel, RouteKind as HandwrittenRouteKind, ValidatedModelMetadata,
 };
 use pharmsol::prelude::*;
-#[cfg(feature = "dsl")]
-use pharmsol::Predictions;
 use pharmsol_dsl::{
     analyze_model, compile_analyzed_model, parse_model, CovariateInterpolation, ExecutionModel,
     ModelKind, RouteKind as DslRouteKind,
@@ -231,60 +229,6 @@ structure = one_compartment_with_absorption
 out(cp) = central / v ~ continuous()
 "#;
 
-const SDE_DSL: &str = r#"
-name = one_cmt_sde_parity
-kind = sde
-
-params = ka, ke, v, sigma
-covariates = wt @locf
-states = depot, central
-outputs = cp
-
-particles = 256
-
-dx(depot) = -ka * depot + bolus(oral)
-dx(central) = ka * depot - ke * central
-noise(central) = sigma
-
-out(cp) = central / (v * wt) ~ continuous()
-"#;
-
-const SDE_MACRO_DSL: &str = r#"
-name = one_cmt_sde_macro_parity
-kind = sde
-
-params = ka, ke, v, sigma
-states = depot, central
-outputs = cp
-
-particles = 256
-
-dx(depot) = -ka * depot + bolus(oral)
-dx(central) = ka * depot - ke * central
-noise(central) = sigma
-
-out(cp) = central / v ~ continuous()
-"#;
-
-#[cfg(feature = "dsl")]
-const SDE_RUNTIME_SHARED_INPUT_DSL: &str = r#"
-name = one_cmt_shared_sde
-kind = sde
-
-params = ka, ke, sigma_ke, v, tlag, f_oral
-states = gut, central
-outputs = cp
-particles = 8
-
-lag(oral) = tlag
-
-dx(gut) = -ka * gut + f_oral * bolus(oral)
-dx(central) = ka * gut - ke * central + infusion(iv)
-noise(central) = sigma_ke
-
-out(cp) = central / v ~ continuous()
-"#;
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct MetadataParityView {
     name: String,
@@ -296,7 +240,6 @@ struct MetadataParityView {
     routes: Vec<RouteParity>,
     outputs: Vec<NamedIndex>,
     analytical_kernel: Option<AnalyticalKernel>,
-    particles: Option<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -467,7 +410,6 @@ fn dsl_metadata_view(src: &str) -> MetadataParityView {
         routes,
         outputs,
         analytical_kernel: model.metadata.analytical,
-        particles: model.metadata.particles,
     }
 }
 
@@ -548,7 +490,6 @@ fn validated_metadata_view(metadata: &ValidatedModelMetadata) -> MetadataParityV
             })
             .collect(),
         analytical_kernel: metadata.analytical_kernel(),
-        particles: metadata.particles(),
     }
 }
 
@@ -837,96 +778,6 @@ fn runtime_shared_input_handwritten_analytical() -> equation::Analytical {
 }
 
 #[cfg(feature = "dsl")]
-fn runtime_shared_input_macro_sde() -> equation::SDE {
-    sde! {
-        name: "one_cmt_shared_sde",
-        params: [ka, ke, sigma_ke, v, tlag, f_oral],
-        states: [gut, central],
-        outputs: [cp],
-        particles: 8,
-        routes: [
-            bolus(oral) -> gut,
-            infusion(iv) -> central,
-        ],
-        drift: |x, _p, _t, dx, _cov| {
-            dx[gut] = -ka * x[gut];
-            dx[central] = ka * x[gut] - ke * x[central];
-        },
-        diffusion: |_p, sigma| {
-            sigma[gut] = 0.0;
-            sigma[central] = 0.0 * sigma_ke;
-        },
-        lag: |_p, _t, _cov| {
-            lag! { oral => tlag }
-        },
-        fa: |_p, _t, _cov| {
-            fa! { oral => f_oral }
-        },
-        init: |_p, _t, _cov, x| {
-            x[gut] = 0.0;
-            x[central] = 0.0;
-        },
-        out: |x, _p, _t, _cov, y| {
-            y[cp] = x[central] / v;
-        },
-    }
-}
-
-#[cfg(feature = "dsl")]
-fn runtime_shared_input_handwritten_sde() -> equation::SDE {
-    equation::SDE::new(
-        |x, p, _t, dx, rateiv, _cov| {
-            fetch_params!(p, ka, ke, _sigma_ke, _v, _tlag, _f_oral);
-            dx[0] = -ka * x[0];
-            dx[1] = ka * x[0] + rateiv[0] - ke * x[1];
-        },
-        |_p, sigma| {
-            sigma[0] = 0.0;
-            sigma[1] = 0.0;
-        },
-        |p, _t, _cov| {
-            fetch_params!(p, _ka, _ke, _sigma_ke, _v, tlag, _f_oral);
-            lag! { 0 => tlag }
-        },
-        |p, _t, _cov| {
-            fetch_params!(p, _ka, _ke, _sigma_ke, _v, _tlag, f_oral);
-            fa! { 0 => f_oral }
-        },
-        |_p, _t, _cov, x| {
-            x[0] = 0.0;
-            x[1] = 0.0;
-        },
-        |x, p, _t, _cov, y| {
-            fetch_params!(p, _ka, _ke, _sigma_ke, v, _tlag, _f_oral);
-            y[0] = x[1] / v;
-        },
-        8,
-    )
-    .with_nstates(2)
-    .with_ndrugs(1)
-    .with_nout(1)
-    .with_metadata(
-        equation::metadata::new("one_cmt_shared_sde")
-            .kind(equation::ModelKind::Sde)
-            .parameters(["ka", "ke", "sigma_ke", "v", "tlag", "f_oral"])
-            .states(["gut", "central"])
-            .outputs(["cp"])
-            .routes([
-                equation::Route::bolus("oral")
-                    .to_state("gut")
-                    .inject_input_to_destination()
-                    .with_lag()
-                    .with_bioavailability(),
-                equation::Route::infusion("iv")
-                    .to_state("central")
-                    .inject_input_to_destination(),
-            ])
-            .particles(8),
-    )
-    .expect("handwritten shared-input SDE metadata should validate")
-}
-
-#[cfg(feature = "dsl")]
 fn assert_prediction_vectors_close(left: &[f64], right: &[f64], tolerance: f64) {
     assert_eq!(left.len(), right.len());
     for (left_value, right_value) in left.iter().zip(right.iter()) {
@@ -947,15 +798,6 @@ fn assert_prediction_vectors_diverge(left: &[f64], right: &[f64], tolerance: f64
             .any(|(left_value, right_value)| (left_value - right_value).abs() > tolerance),
         "expected prediction vectors to diverge beyond tolerance {tolerance:.12}"
     );
-}
-
-#[cfg(feature = "dsl")]
-fn particle_prediction_means(predictions: &ndarray::Array2<Prediction>) -> Vec<f64> {
-    predictions
-        .get_predictions()
-        .into_iter()
-        .map(|prediction| prediction.prediction())
-        .collect()
 }
 
 fn macro_analytical_model() -> equation::Analytical {
@@ -998,105 +840,6 @@ fn handwritten_analytical_model() -> equation::Analytical {
             .analytical_kernel(AnalyticalKernel::OneCompartmentWithAbsorption),
     )
     .expect("handwritten analytical metadata should validate")
-}
-
-fn macro_sde_model() -> equation::SDE {
-    sde! {
-        name: "one_cmt_sde_macro_parity",
-        params: [ka, ke, v, sigma],
-        states: [depot, central],
-        outputs: [cp],
-        particles: 256,
-        routes: [
-            bolus(oral) -> depot,
-        ],
-        drift: |x, _p, _t, dx, _cov| {
-            dx[depot] = -ka * x[depot];
-            dx[central] = ka * x[depot] - ke * x[central];
-        },
-        diffusion: |_p, sigma_values| {
-            sigma_values[depot] = 0.0;
-            sigma_values[central] = sigma;
-        },
-        out: |x, _p, _t, _cov, y| {
-            y[cp] = x[central] / v;
-        },
-    }
-}
-
-fn handwritten_sde_model() -> equation::SDE {
-    equation::SDE::new(
-        |_x, _p, _t, dx, _rateiv, _cov| {
-            dx[0] = 0.0;
-            dx[1] = 0.0;
-        },
-        |_p, sigma| {
-            sigma[0] = 0.0;
-            sigma[1] = 0.0;
-        },
-        |_p, _t, _cov| lag! {},
-        |_p, _t, _cov| fa! {},
-        |_p, _t, _cov, _x| {},
-        |_x, _p, _t, _cov, y| {
-            y[0] = 0.0;
-        },
-        256,
-    )
-    .with_nstates(2)
-    .with_ndrugs(1)
-    .with_nout(1)
-    .with_metadata(
-        equation::metadata::new("one_cmt_sde_parity")
-            .kind(ModelKind::Sde)
-            .parameters(["ka", "ke", "v", "sigma"])
-            .covariates([equation::Covariate::locf("wt")])
-            .states(["depot", "central"])
-            .outputs(["cp"])
-            .route(
-                equation::Route::bolus("oral")
-                    .to_state("depot")
-                    .inject_input_to_destination(),
-            )
-            .particles(256),
-    )
-    .expect("handwritten SDE metadata should validate")
-}
-
-fn handwritten_sde_macro_model() -> equation::SDE {
-    equation::SDE::new(
-        |_x, _p, _t, dx, _rateiv, _cov| {
-            dx[0] = 0.0;
-            dx[1] = 0.0;
-        },
-        |_p, sigma_values| {
-            sigma_values[0] = 0.0;
-            sigma_values[1] = 0.0;
-        },
-        |_p, _t, _cov| lag! {},
-        |_p, _t, _cov| fa! {},
-        |_p, _t, _cov, _x| {},
-        |_x, _p, _t, _cov, y| {
-            y[0] = 0.0;
-        },
-        256,
-    )
-    .with_nstates(2)
-    .with_ndrugs(1)
-    .with_nout(1)
-    .with_metadata(
-        equation::metadata::new("one_cmt_sde_macro_parity")
-            .kind(ModelKind::Sde)
-            .parameters(["ka", "ke", "v", "sigma"])
-            .states(["depot", "central"])
-            .outputs(["cp"])
-            .route(
-                equation::Route::bolus("oral")
-                    .to_state("depot")
-                    .inject_input_to_destination(),
-            )
-            .particles(256),
-    )
-    .expect("handwritten macro-shape SDE metadata should validate")
 }
 
 #[cfg(feature = "dsl")]
@@ -1282,39 +1025,6 @@ fn analytical_dsl_macro_and_handwritten_metadata_agree_on_public_shape() {
     assert_eq!(macro_view, dsl_view);
 }
 
-#[test]
-fn sde_dsl_and_handwritten_metadata_agree_on_public_shape() {
-    let handwritten = handwritten_sde_model();
-    let dsl_view = dsl_metadata_view(SDE_DSL);
-    let handwritten_view = validated_metadata_view(
-        handwritten
-            .metadata()
-            .expect("handwritten SDE metadata should exist"),
-    );
-
-    assert_eq!(handwritten_view, dsl_view);
-}
-
-#[test]
-fn sde_macro_dsl_and_handwritten_metadata_agree_on_macro_authorable_shape() {
-    let handwritten = handwritten_sde_macro_model();
-    let macro_model = macro_sde_model();
-    let dsl_view = dsl_metadata_view(SDE_MACRO_DSL);
-    let handwritten_view = validated_metadata_view(
-        handwritten
-            .metadata()
-            .expect("handwritten macro-shape SDE metadata should exist"),
-    );
-    let macro_view = validated_metadata_view(
-        macro_model
-            .metadata()
-            .expect("macro SDE metadata should exist"),
-    );
-
-    assert_eq!(handwritten_view, dsl_view);
-    assert_eq!(macro_view, dsl_view);
-}
-
 #[cfg(feature = "dsl")]
 #[test]
 fn ode_route_input_policies_agree_with_handwritten_metadata() {
@@ -1324,20 +1034,6 @@ fn ode_route_input_policies_agree_with_handwritten_metadata() {
         handwritten
             .metadata()
             .expect("handwritten ODE metadata should exist"),
-    );
-
-    assert_eq!(handwritten_view, dsl_view);
-}
-
-#[cfg(feature = "dsl")]
-#[test]
-fn sde_route_input_policies_agree_with_handwritten_metadata() {
-    let dsl_view = dsl_route_input_policy_view(SDE_DSL);
-    let handwritten = handwritten_sde_model();
-    let handwritten_view = handwritten_route_input_policy_view(
-        handwritten
-            .metadata()
-            .expect("handwritten SDE metadata should exist"),
     );
 
     assert_eq!(handwritten_view, dsl_view);
@@ -1394,7 +1090,6 @@ fn ode_runtime_jit_applies_explicit_infusion_scale_once() {
         .expect("scaled infusion should simulate")
     {
         RuntimePredictions::Subject(predictions) => predictions,
-        RuntimePredictions::Particles(_) => panic!("ODE runtime should return subject predictions"),
     };
 
     assert_relative_eq!(predictions.flat_predictions()[0], 200.0, epsilon = 1e-6);
@@ -1462,7 +1157,6 @@ fn ode_runtime_jit_macro_and_handwritten_predictions_agree_on_shared_input_shape
         .expect("runtime ODE model should simulate")
     {
         RuntimePredictions::Subject(predictions) => predictions.flat_predictions().to_vec(),
-        RuntimePredictions::Particles(_) => panic!("ODE runtime should return subject predictions"),
     };
     let macro_predictions = macro_model
         .predict(&subject, &support_point)
@@ -1543,9 +1237,6 @@ fn analytical_runtime_jit_macro_and_handwritten_predictions_agree_on_shared_inpu
         .expect("runtime analytical model should simulate")
     {
         RuntimePredictions::Subject(predictions) => predictions.flat_predictions().to_vec(),
-        RuntimePredictions::Particles(_) => {
-            panic!("analytical runtime should return subject predictions")
-        }
     };
     let macro_predictions = macro_model
         .predict(&subject, &support_point)
@@ -1560,86 +1251,6 @@ fn analytical_runtime_jit_macro_and_handwritten_predictions_agree_on_shared_inpu
 
     assert_prediction_vectors_close(&runtime_predictions, &macro_predictions, 1e-8);
     assert_prediction_vectors_close(&runtime_predictions, &handwritten_predictions, 1e-8);
-}
-
-#[cfg(feature = "dsl")]
-#[test]
-fn sde_runtime_jit_macro_and_handwritten_predictions_agree_on_shared_input_shape() {
-    let runtime_model =
-        compile_runtime_jit_model(SDE_RUNTIME_SHARED_INPUT_DSL, "one_cmt_shared_sde");
-    let macro_model = runtime_shared_input_macro_sde();
-    let handwritten_model = runtime_shared_input_handwritten_sde();
-    let macro_metadata = macro_model.metadata().expect("macro SDE metadata exists");
-    let handwritten_metadata = handwritten_model
-        .metadata()
-        .expect("handwritten SDE metadata exists");
-
-    let oral = compiled_route_input_index(&runtime_model, "oral")
-        .expect("runtime oral route should exist");
-    let iv =
-        compiled_route_input_index(&runtime_model, "iv").expect("runtime iv route should exist");
-    let cp =
-        compiled_output_slot_index(&runtime_model, "cp").expect("runtime cp output should exist");
-    let subject = shared_input_prediction_subject();
-    let support_point = pharmsol::Parameters::with_model(
-        &runtime_model,
-        [
-            ("ka", 1.1),
-            ("ke", 0.2),
-            ("sigma_ke", 0.0),
-            ("v", 10.0),
-            ("tlag", 0.25),
-            ("f_oral", 0.8),
-        ],
-    )
-    .expect("valid named parameters");
-
-    assert_eq!(oral, 0);
-    assert_eq!(iv, oral);
-    assert_eq!(cp, 0);
-    assert_eq!(
-        macro_metadata
-            .route("oral")
-            .map(|route| route.input_index()),
-        Some(oral)
-    );
-    assert_eq!(
-        macro_metadata.route("iv").map(|route| route.input_index()),
-        Some(iv)
-    );
-    assert_eq!(
-        handwritten_metadata
-            .route("oral")
-            .map(|route| route.input_index()),
-        Some(oral)
-    );
-    assert_eq!(
-        handwritten_metadata
-            .route("iv")
-            .map(|route| route.input_index()),
-        Some(iv)
-    );
-
-    let runtime_predictions = match runtime_model
-        .predict(&subject, &support_point)
-        .expect("runtime SDE model should simulate")
-    {
-        RuntimePredictions::Particles(predictions) => particle_prediction_means(&predictions),
-        RuntimePredictions::Subject(_) => panic!("SDE runtime should return particle predictions"),
-    };
-    let macro_predictions = particle_prediction_means(
-        &macro_model
-            .predict(&subject, &support_point)
-            .expect("macro SDE model should simulate"),
-    );
-    let handwritten_predictions = particle_prediction_means(
-        &handwritten_model
-            .predict(&subject, &support_point)
-            .expect("handwritten SDE model should simulate"),
-    );
-
-    assert_prediction_vectors_close(&runtime_predictions, &macro_predictions, 1e-4);
-    assert_prediction_vectors_close(&runtime_predictions, &handwritten_predictions, 1e-4);
 }
 
 #[cfg(feature = "dsl")]
@@ -1692,7 +1303,6 @@ fn route_input_policy_runtime_mismatches_are_detected_explicitly() {
         .expect("runtime ODE model should simulate")
     {
         RuntimePredictions::Subject(predictions) => predictions.flat_predictions().to_vec(),
-        RuntimePredictions::Particles(_) => panic!("ODE runtime should return subject predictions"),
     };
     let mismatched_predictions = mismatched_model
         .predict(&subject, &support_point)
@@ -1729,7 +1339,6 @@ fn ode_runtime_jit_preserves_mixed_output_labels() {
         .expect("runtime mixed-output model should simulate")
     {
         RuntimePredictions::Subject(predictions) => predictions.flat_predictions().to_vec(),
-        RuntimePredictions::Particles(_) => panic!("ODE runtime should return subject predictions"),
     };
 
     assert_eq!(predictions.len(), 3);

@@ -9,8 +9,7 @@ pub(crate) use derive::{
 };
 pub(crate) use naming::{
     validate_analytical_named_binding_compatibility, validate_named_binding_compatibility,
-    validate_sde_named_binding_compatibility, AnalyticalBindingClosures, CommonBindingClosures,
-    NamedBindingSets, OdeBindingClosures, SdeBindingClosures,
+    AnalyticalBindingClosures, CommonBindingClosures, NamedBindingSets, OdeBindingClosures,
 };
 pub(crate) use route_property::{extract_route_property_routes, validate_route_property_kinds};
 

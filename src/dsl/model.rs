@@ -8,9 +8,7 @@ use std::sync::Arc;
 
 use diffsol::{NalgebraContext, Vector};
 use pharmsol_dsl::execution::ModelFunctionKind;
-use pharmsol_dsl::{
-    AnalyticalStructureInputKind, AnalyticalStructureInputPlan, ModelKind, RouteKind,
-};
+use pharmsol_dsl::{AnalyticalStructureInputKind, AnalyticalStructureInputPlan, RouteKind};
 
 use super::artifact::RuntimeArtifact;
 use super::model_info::{RuntimeModelInfo, RuntimeStateInfo};
@@ -18,8 +16,7 @@ use crate::{
     data::Covariates,
     simulator::{
         equation::{
-            analytical::kernel_function, Analytical, AnalyticalModel, Model, OdeModel, SdeModel,
-            ODE, SDE,
+            analytical::kernel_function, Analytical, AnalyticalModel, Model, OdeModel, ODE,
         },
         AnalyticalEq, V,
     },
@@ -201,10 +198,6 @@ fn runtime_model_metadata(
         metadata = metadata.analytical_kernel(function);
     }
 
-    if let Some(particles) = info.particles {
-        metadata = metadata.particles(particles);
-    }
-
     for route in &routes {
         let (_destination_index, destination_state) =
             state_declaration_for_offset(info, &states, route.destination_offset)?;
@@ -254,22 +247,13 @@ fn runtime_model_metadata(
         metadata = metadata.route(declaration);
     }
 
-    let validated = match info.kind {
-        ModelKind::Sde => {
-            let particles = info
-                .particles
-                .ok_or_else(|| PharmsolError::InvalidMetadata {
-                    model: info.name.clone(),
-                    detail: "SDE models must declare a particle count".to_string(),
-                })?;
-            metadata.validate_for_with_particles(ModelKind::Sde, particles)
-        }
-        kind => metadata.validate_for(kind),
-    }
-    .map_err(|error| PharmsolError::InvalidMetadata {
-        model: info.name.clone(),
-        detail: error.to_string(),
-    })?;
+    let validated =
+        metadata
+            .validate_for(info.kind)
+            .map_err(|error| PharmsolError::InvalidMetadata {
+                model: info.name.clone(),
+                detail: error.to_string(),
+            })?;
 
     if validated.route_input_count() != info.route_len {
         return Err(PharmsolError::InvalidMetadata {
@@ -352,8 +336,7 @@ impl RouteInputSemantics {
 
 /// A DSL model compiled to native code.
 ///
-/// Implements the model traits of every family; [`RuntimeOdeModel`],
-/// [`RuntimeAnalyticalModel`] and [`RuntimeSdeModel`] pair it with a driver.
+/// [`RuntimeOdeModel`] and [`RuntimeAnalyticalModel`] pair it with the matching driver.
 /// Cloning is cheap: the compiled code and metadata are shared.
 #[derive(Clone, Debug)]
 pub struct JitModel {
@@ -402,11 +385,6 @@ impl JitModel {
             analytical,
             artifact,
         })
-    }
-
-    /// The same compiled code with different model info.
-    fn with_info(&self, info: RuntimeModelInfo) -> Result<Self, PharmsolError> {
-        Self::from_parts(info, Arc::clone(&self.artifact))
     }
 
     /// Public names and buffer sizes of the compiled model.
@@ -564,7 +542,7 @@ impl JitModel {
         }
     }
 
-    /// Evaluate a state-derivative function (dynamics, drift or diffusion).
+    /// Evaluate the state derivatives.
     #[allow(clippy::too_many_arguments)]
     fn derivative(
         &self,
@@ -877,97 +855,6 @@ impl Analytical<JitModel> {
     }
 }
 
-impl SdeModel for JitModel {
-    fn drift(
-        &self,
-        ws: &mut JitWorkspace,
-        time: f64,
-        x: &V,
-        p: &V,
-        cov: &Covariates,
-        rates: &V,
-        dx: &mut V,
-    ) -> Result<(), PharmsolError> {
-        self.derivative(
-            ws,
-            ModelFunctionKind::Drift,
-            time,
-            x.batch_as_slice(0),
-            p.batch_as_slice(0),
-            cov,
-            rates.batch_as_slice(0),
-            dx.batch_as_mut_slice(0),
-        )?;
-        self.inject_route_rates(dx.batch_as_mut_slice(0), rates.batch_as_slice(0));
-        Ok(())
-    }
-
-    fn diffusion(
-        &self,
-        ws: &mut JitWorkspace,
-        time: f64,
-        x: &V,
-        p: &V,
-        cov: &Covariates,
-        rates: &V,
-        sigma: &mut V,
-    ) -> Result<(), PharmsolError> {
-        self.derivative(
-            ws,
-            ModelFunctionKind::Diffusion,
-            time,
-            x.batch_as_slice(0),
-            p.batch_as_slice(0),
-            cov,
-            rates.batch_as_slice(0),
-            sigma.batch_as_mut_slice(0),
-        )
-    }
-}
-
-/// A DSL SDE model.
-pub type RuntimeSdeModel = SDE<JitModel>;
-
-impl SDE<JitModel> {
-    pub(crate) fn compiled(
-        info: RuntimeModelInfo,
-        artifact: impl RuntimeArtifact + 'static,
-    ) -> Result<Self, PharmsolError> {
-        let nparticles = info
-            .particles
-            .ok_or_else(|| PharmsolError::InvalidMetadata {
-                model: info.name.clone(),
-                detail: "SDE models must declare a particle count".to_string(),
-            })?;
-        Ok(SDE::from_model(JitModel::new(info, artifact)?, nparticles))
-    }
-
-    /// Use a different particle count. The model metadata follows.
-    pub fn with_particles(self, nparticles: usize) -> Self {
-        if self.nparticles() == nparticles {
-            return self;
-        }
-
-        let mut info = self.info().clone();
-        info.particles = Some(nparticles);
-        let model = self
-            .model()
-            .with_info(info)
-            .expect("compiled SDE metadata should stay valid after particle override");
-        self.with_model(model, nparticles)
-    }
-
-    /// Public names and buffer sizes of the compiled model.
-    pub fn info(&self) -> &RuntimeModelInfo {
-        self.model().info()
-    }
-
-    /// The validated metadata of the compiled model.
-    pub fn metadata(&self) -> &ValidatedModelMetadata {
-        self.model().validated_metadata()
-    }
-}
-
 fn build_analytical_parameter_projection(
     info: &RuntimeModelInfo,
 ) -> Result<AnalyticalStructureInputKind, PharmsolError> {
@@ -1042,13 +929,13 @@ mod tests {
     use super::{
         build_analytical_parameter_projection, project_analytical_parameters, JitModel,
         RuntimeAnalyticalModel, RuntimeArtifact, RuntimeModelInfo, RuntimeOdeModel,
-        RuntimeSdeModel, RuntimeStateInfo,
+        RuntimeStateInfo,
     };
     use crate::dsl::model_info::RuntimeRouteInfo;
     use crate::dsl::model_info::{RuntimeCovariateInfo, RuntimeOutputInfo};
     use crate::simulator::equation::model::resolve_input;
     use crate::simulator::equation::Cache;
-    use crate::simulator::likelihood::log_likelihood_matrix;
+    use crate::Equation;
     use crate::InputLabel;
     use crate::PharmsolError;
     use crate::{
@@ -1057,8 +944,6 @@ mod tests {
         prelude::SubjectPredictions,
         Parameters, Subject,
     };
-    use crate::{AssayErrorModels, Data, Equation};
-    use ndarray::array;
     use pharmsol_dsl::execution::ModelFunctionKind;
     use pharmsol_dsl::{
         AnalyticalKernel, AnalyticalStructureInputKind, CovariateInterpolation, ModelKind,
@@ -1120,7 +1005,6 @@ mod tests {
                 output_len: 1,
                 route_len: 1,
                 analytical: None,
-                particles: None,
             },
             DummyArtifact,
         )
@@ -1151,7 +1035,6 @@ mod tests {
             output_len: 0,
             route_len: 0,
             analytical: Some(function),
-            particles: None,
         }
     }
 
@@ -1192,7 +1075,6 @@ mod tests {
                 output_len: 1,
                 route_len: 1,
                 analytical: None,
-                particles: None,
             },
             DummyArtifact,
         )
@@ -1266,7 +1148,6 @@ mod tests {
                 output_len: 1,
                 route_len: 1,
                 analytical: None,
-                particles: None,
             },
             DummyArtifact,
         )
@@ -1315,7 +1196,6 @@ mod tests {
                 output_len: 1,
                 route_len: 1,
                 analytical: None,
-                particles: None,
             },
             DummyArtifact,
         )
@@ -1327,40 +1207,6 @@ mod tests {
         assert!(error
             .to_string()
             .contains("state offset 1 is out of range for state buffer length 1"));
-    }
-
-    #[test]
-    fn runtime_sde_with_particles_updates_metadata_and_info() {
-        let model = RuntimeSdeModel::compiled(
-            RuntimeModelInfo {
-                name: "runtime_sde_particles".to_string(),
-                kind: ModelKind::Sde,
-                parameters: vec!["ke".to_string()],
-                derived: Vec::new(),
-                covariates: Vec::new(),
-                states: vec![RuntimeStateInfo {
-                    name: "central".to_string(),
-                    offset: 0,
-                }],
-                routes: Vec::new(),
-                outputs: vec![RuntimeOutputInfo {
-                    name: "cp".to_string(),
-                    index: 0,
-                }],
-                state_len: 1,
-                derived_len: 0,
-                output_len: 1,
-                route_len: 0,
-                analytical: None,
-                particles: Some(32),
-            },
-            DummyArtifact,
-        )
-        .expect("runtime SDE metadata should build")
-        .with_particles(64);
-
-        assert_eq!(model.info().particles, Some(64));
-        assert_eq!(model.metadata().particles(), Some(64));
     }
 
     fn analytical_projection_values(
@@ -1557,7 +1403,7 @@ mod tests {
             .expect("cache should be enabled")
             .insert(
                 model.prediction_key(&subject, &support_point),
-                std::sync::Arc::new(expected.clone()),
+                expected.clone(),
             );
 
         let dense = Equation::predict(&model, &subject, &support_point)
@@ -1570,15 +1416,7 @@ mod tests {
             .expect("predictions should come from the cache");
         assert_eq!(predictions.flat_predictions(), expected.flat_predictions());
 
-        let matrix = log_likelihood_matrix(
-            &model,
-            &Data::new(vec![subject]),
-            &array![[0.2, 20.0]],
-            &AssayErrorModels::new(),
-            false,
-        )
-        .expect("matrix should be served from the cache");
-        assert_eq!(matrix[[0, 0]], 0.0);
+        assert!(std::ptr::eq(dense.predictions(), predictions.predictions()));
     }
 
     #[test]
@@ -1594,7 +1432,7 @@ mod tests {
         model
             .prediction_cache()
             .expect("cache should be enabled")
-            .insert(key, std::sync::Arc::new(expected.clone()));
+            .insert(key, expected.clone());
 
         let actual = compiled
             .predict(&subject, &parameters)
@@ -1603,9 +1441,6 @@ mod tests {
         match actual {
             RuntimePredictions::Subject(predictions) => {
                 assert_eq!(predictions.flat_predictions(), expected.flat_predictions());
-            }
-            RuntimePredictions::Particles(_) => {
-                panic!("ODE runtime model should return subject predictions")
             }
         }
 

@@ -3,10 +3,8 @@
 
 use std::collections::HashMap;
 
-use ndarray::array;
-use pharmsol::prelude::simulator::log_likelihood_matrix;
 use pharmsol::prelude::*;
-use pharmsol::{equation, Analytical, Cache, Censor, Predictions, ODE, SDE};
+use pharmsol::{equation, Analytical, Cache, Censor, ODE};
 
 fn ode() -> ODE {
     ODE::new(
@@ -41,38 +39,7 @@ fn analytical(ndrugs: usize) -> Analytical {
     .with_nout(1)
 }
 
-/// Diffusion `sigma` is the third parameter.
-fn sde(nparticles: usize) -> SDE {
-    SDE::new(
-        |x, p, _t, dx, r, _c| {
-            dx[0] = -p[0] * x[0] + r[0];
-        },
-        |p, d| {
-            d[0] = p[2];
-        },
-        |_p, _t, _c| HashMap::new(),
-        |_p, _t, _c| HashMap::new(),
-        |_p, _t, _c, _x| {},
-        |x, p, _t, _c, y| {
-            y[0] = x[0] / p[1];
-        },
-        nparticles,
-    )
-    .with_nstates(1)
-    .with_ndrugs(1)
-    .with_nout(1)
-}
-
 const P: [f64; 3] = [0.5, 10.0, 0.0];
-
-fn error_models() -> AssayErrorModels {
-    AssayErrorModels::new()
-        .add(
-            0,
-            AssayErrorModel::additive(ErrorPoly::new(1.0, 0.0, 0.0, 0.0), 0.0),
-        )
-        .unwrap()
-}
 
 fn assert_err_contains<T: std::fmt::Debug>(result: Result<T, PharmsolError>, needle: &str) {
     let error = result.expect_err("expected an error");
@@ -90,7 +57,6 @@ fn zero_duration_infusions_are_rejected_by_every_family() {
         .build();
     assert_err_contains(ode().predict(&subject, &P), "positive");
     assert_err_contains(analytical(1).predict(&subject, &P), "positive");
-    assert_err_contains(sde(4).predict(&subject, &P), "positive");
 }
 
 #[test]
@@ -118,14 +84,13 @@ fn unrepresentable_infusions_are_rejected_by_every_family() {
     ] {
         assert_err_contains(ode().predict(subject, &P), needle);
         assert_err_contains(analytical(1).predict(subject, &P), needle);
-        assert_err_contains(sde(4).predict(subject, &P), needle);
     }
 }
 
 /// Cached predictions carry each observation's censoring, so two subjects
 /// that differ only in censoring must not share a cache entry.
 #[test]
-fn cached_likelihood_follows_censoring() {
+fn cached_prediction_follows_censoring() {
     let subject = |censoring| {
         Subject::builder("s")
             .bolus(0.0, 100.0, 0)
@@ -134,20 +99,13 @@ fn cached_likelihood_follows_censoring() {
     };
     let observed = subject(Censor::None);
     let censored = subject(Censor::BLOQ);
-    let models = error_models();
-    let ode = ode();
-
-    let cached = (
-        ode.log_likelihood(&observed, &P, &models).unwrap(),
-        ode.log_likelihood(&censored, &P, &models).unwrap(),
-    );
-    let ode = ode.disable_cache();
-    let uncached = (
-        ode.log_likelihood(&observed, &P, &models).unwrap(),
-        ode.log_likelihood(&censored, &P, &models).unwrap(),
-    );
-    assert_eq!(cached, uncached);
-    assert_ne!(uncached.0, uncached.1);
+    let model = ode();
+    for input in [&model, &model.clone().disable_cache()] {
+        for (subject, expected) in [(&observed, Censor::None), (&censored, Censor::BLOQ)] {
+            let prediction = input.predict(subject, &P).unwrap();
+            assert_eq!(prediction.predictions()[0].censoring(), expected);
+        }
+    }
 }
 
 #[test]
@@ -185,7 +143,6 @@ fn out_of_range_labels_are_errors_not_panics() {
     for subject in [&bad_input, &bad_output] {
         assert!(ode().predict(subject, &P).is_err());
         assert!(analytical(1).predict(subject, &P).is_err());
-        assert!(sde(4).predict(subject, &P).is_err());
     }
 }
 
@@ -242,56 +199,4 @@ fn a_model_without_states_still_produces_outputs() {
         .map(|p| p.prediction())
         .collect();
     assert_eq!(values, vec![2.0, 6.0]);
-}
-
-#[test]
-fn an_sde_without_particles_is_an_error() {
-    let subject = Subject::builder("s")
-        .bolus(0.0, 100.0, 0)
-        .observation(1.0, 1.0, 0)
-        .build();
-    let model = sde(0);
-    assert_err_contains(model.predict(&subject, &P), "particle");
-    assert_err_contains(
-        model.log_likelihood(&subject, &P, &error_models()),
-        "particle",
-    );
-}
-
-#[test]
-fn sde_steps_never_cross_a_tiny_interval() {
-    let subject = Subject::builder("s")
-        .bolus(0.0, 100.0, 0)
-        .observation(1.0, 1.0, 0)
-        .observation(1.0 + 1e-12, 1.0, 0)
-        .build();
-    let predictions = sde(4).predict(&subject, &P).unwrap();
-    let means = predictions.get_predictions();
-    assert!((means[0].prediction() - means[1].prediction()).abs() < 1e-9);
-}
-
-#[test]
-fn sde_likelihood_matrix_with_duplicate_subjects_and_points_completes() {
-    // Identical subjects and support points share cache keys while the
-    // particle filter runs parallel work; this must neither deadlock nor
-    // disagree with the direct computation.
-    let subject = Subject::builder("dup")
-        .bolus(0.0, 100.0, 0)
-        .observation(0.5, 8.0, 0)
-        .observation(1.0, 6.0, 0)
-        .build();
-    let data = Data::new(vec![subject.clone(); 6]);
-    let points = array![[0.5, 10.0, 0.3], [0.5, 10.0, 0.3], [0.4, 10.0, 0.3]];
-    let model = sde(256);
-
-    let matrix = log_likelihood_matrix(&model, &data, &points, &error_models(), false).unwrap();
-    let direct = model
-        .clone()
-        .disable_cache()
-        .log_likelihood(&subject, &[0.5, 10.0, 0.3], &error_models())
-        .unwrap();
-    for row in 0..6 {
-        assert_eq!(matrix[[row, 0]], direct);
-        assert_eq!(matrix[[row, 1]], direct);
-    }
 }

@@ -1,6 +1,6 @@
 //! Analytical models written as Rust closures.
 
-use pharmsol_dsl::ModelKind;
+use pharmsol_dsl::{ModelKind, RouteKind};
 
 use super::{Analytical, AnalyticalModel};
 use crate::simulator::equation::model::{
@@ -10,6 +10,12 @@ use crate::simulator::equation::{ModelMetadata, ValidatedModelMetadata};
 use crate::simulator::{AnalyticalEq, Fa, Init, Lag, Neqs, Out, SecEq, V};
 use crate::{Covariates, PharmsolError};
 
+#[derive(Clone, Debug)]
+enum Secondary {
+    Update(SecEq),
+    Project(fn(&V, f64, &Covariates) -> V),
+}
+
 /// An analytical model made of handwritten functions.
 ///
 /// Build one through [`Analytical::new`] or the
@@ -17,7 +23,7 @@ use crate::{Covariates, PharmsolError};
 #[derive(Clone, Debug)]
 pub struct NativeAnalytical {
     eq: AnalyticalEq,
-    seq_eq: SecEq,
+    secondary: Secondary,
     lag: Lag,
     fa: Fa,
     init: Init,
@@ -85,7 +91,8 @@ impl Model for NativeAnalytical {
         Ok(())
     }
 
-    /// Boluses land in the state with the same index as the input.
+    /// Route properties use the input slot. Delivery uses the declared state.
+    /// Without metadata a dense input is itself the state index.
     fn bolus(
         &self,
         _ws: &mut (),
@@ -96,13 +103,39 @@ impl Model for NativeAnalytical {
         input: usize,
         amount: f64,
     ) -> Result<(), PharmsolError> {
-        if input >= self.neqs.nstates {
+        let state = if let Some(metadata) = &self.metadata {
+            let mut destinations = metadata
+                .routes()
+                .iter()
+                .filter(|r| {
+                    r.input_index() == input
+                        && (r.kind() == RouteKind::Bolus || r.accepts_either_kind())
+                })
+                .map(|r| r.destination_index());
+            let state = destinations
+                .next()
+                .ok_or(PharmsolError::UnsupportedInputRouteKind {
+                    input,
+                    kind: RouteKind::Bolus,
+                })?;
+            // Handwritten metadata can reuse a slot for both kinds. A slot
+            // alone cannot select between conflicting bolus destinations.
+            if destinations.any(|next| next != state) {
+                return Err(PharmsolError::OtherError(format!(
+                    "ambiguous bolus destination for input {input}"
+                )));
+            }
+            state
+        } else {
+            input
+        };
+        if state >= self.neqs.nstates {
             return Err(PharmsolError::OtherError(format!(
                 "bolus input {input} has no state to land in: the model has {} state(s)",
                 self.neqs.nstates
             )));
         }
-        x[input] += amount;
+        x[state] += amount;
         Ok(())
     }
 
@@ -132,8 +165,20 @@ impl AnalyticalModel for NativeAnalytical {
         cov: &Covariates,
         rates: &V,
     ) -> Result<(), PharmsolError> {
-        (self.seq_eq)(p, time, cov);
-        *x = (self.eq)(x, p, dt, rates, cov);
+        // Derived parameters see the segment endpoint. Only the closed-form
+        // transition receives the elapsed duration.
+        let structural;
+        let parameters = match self.secondary {
+            Secondary::Update(update) => {
+                update(p, time, cov);
+                &*p
+            }
+            Secondary::Project(project) => {
+                structural = project(p, time, cov);
+                &structural
+            }
+        };
+        *x = (self.eq)(x, parameters, dt, rates, cov);
         Ok(())
     }
 }
@@ -146,7 +191,7 @@ impl Analytical<NativeAnalytical> {
     pub fn new(eq: AnalyticalEq, seq_eq: SecEq, lag: Lag, fa: Fa, init: Init, out: Out) -> Self {
         Analytical::from_model(NativeAnalytical {
             eq,
-            seq_eq,
+            secondary: Secondary::Update(seq_eq),
             lag,
             fa,
             init,
@@ -154,6 +199,14 @@ impl Analytical<NativeAnalytical> {
             neqs: Neqs::default(),
             metadata: None,
         })
+    }
+
+    /// Expansion hook for `analytical!`. Preserve the original parameters
+    /// across all the infusion segments of a single event interval.
+    #[doc(hidden)]
+    pub fn __with_projection(mut self, project: fn(&V, f64, &Covariates) -> V) -> Self {
+        self.model_mut().secondary = Secondary::Project(project);
+        self
     }
 
     /// Set the number of state variables. Clears attached metadata.

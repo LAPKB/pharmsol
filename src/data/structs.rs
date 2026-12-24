@@ -63,10 +63,6 @@ impl Data {
         self.subjects.iter().collect()
     }
 
-    pub(crate) fn subjects_slice(&self) -> &[Subject] {
-        &self.subjects
-    }
-
     /// Add a subject to the dataset
     ///
     /// # Arguments
@@ -566,8 +562,7 @@ impl Subject {
                         obs.time().to_bits().hash(&mut hasher);
                         obs.value().map(f64::to_bits).hash(&mut hasher);
                         obs.outeq().hash(&mut hasher);
-                        // Cached predictions carry these, and the likelihood
-                        // reads them back.
+                        // The cached prediction carries the original record metadata.
                         (obs.censoring() as u8).hash(&mut hasher);
                         obs.errorpoly()
                             .map(|poly| {

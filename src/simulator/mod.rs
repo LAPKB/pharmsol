@@ -1,6 +1,6 @@
 pub mod cache;
 pub mod equation;
-pub(crate) mod likelihood;
+pub mod predictions;
 use diffsol::{NalgebraMat, NalgebraVec};
 
 use crate::data::Covariates;
@@ -49,41 +49,6 @@ pub type DiffEq = fn(&V, &V, T, &mut V, &V, &V, &Covariates);
 ///
 /// TODO: Remove covariates. They are not used in the analytical solution
 pub type AnalyticalEq = fn(&V, &V, T, &V, &Covariates) -> V;
-
-/// This closure represents the drift term of a stochastic differential equation model.
-///
-/// # Parameters
-/// - `x`: The state vector at time t
-/// - `p`: The parameters of the model; Use the `fetch_params!` macro to extract the parameters
-/// - `t`: The time at which the drift term is evaluated
-/// - `dx`: A mutable reference to the derivative of the state vector at time t
-/// - `rateiv`: A vector of infusion rates at time t
-/// - `cov`: A reference to the covariates at time t; Use the `fetch_cov!` macro to extract the covariates
-///
-/// # Example
-/// ```ignore
-/// use pharmsol::*;
-/// let drift = |x, p, t, dx, rateiv, cov| {
-///   fetch_params!(p, mka, mke, v);
-///   fetch_cov!(cov, t, wt);
-///   ka = dx[2];
-///   ke = dx[3];
-///   dx[0] = -ka * x[0];
-///   dx[1] = ka * x[0] - ke * x[1];
-///   dx[2] = -dx[2] + mka; // Mean reverting to mka
-///   dx[3] = -dx[3] + mke; // Mean reverting to mke
-/// };
-/// ```
-// pub type Drift = DiffEq;
-pub type Drift = fn(&V, &V, T, &mut V, &V, &Covariates);
-
-/// This closure represents the diffusion term of a stochastic differential equation model.
-///
-/// # Parameters
-/// - `p`: The parameters of the model; Use the `fetch_params!` macro to extract the parameters
-/// - `d`: A mutable reference to the diffusion term for each state variable
-///   (This vector should have the same length as the x, and dx vectors on the drift closure)
-pub type Diffusion = fn(&V, &mut V);
 
 /// This closure represents the initial state of the system.
 ///
@@ -205,7 +170,7 @@ pub type Fa = fn(&V, T, &Covariates) -> HashMap<usize, T>;
 ///
 /// # Example
 /// ```ignore
-/// // Using the builder pattern on ODE/Analytical/SDE
+/// // Using the builder pattern on ODE/Analytical
 /// let ode = equation::ODE::new(diffeq, lag, fa, init, out)
 ///     .with_nstates(2)
 ///     .with_ndrugs(1)
@@ -232,4 +197,4 @@ impl Default for Neqs {
 }
 
 // Re-export cache types at the simulator level for convenience.
-pub use cache::{PredictionCache, SdeLikelihoodCache, DEFAULT_CACHE_SIZE};
+pub use cache::{PredictionCache, DEFAULT_CACHE_SIZE};

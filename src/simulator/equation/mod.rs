@@ -1,30 +1,28 @@
 //! Equation families and their shared simulation interfaces.
 //!
-//! This module is the public home for the [`ODE`], [`Analytical`], and [`SDE`]
+//! This module is the public home for the [`ODE`] and [`Analytical`]
 //! families, the shared [`Equation`] trait, and the metadata types that attach
 //! public names to parameters, states, routes, and outputs.
 //!
 //! Use this module when you want to:
-//! - choose between deterministic ODE, analytical, and stochastic SDE models
+//! - choose between ODE and analytical models
 //! - attach metadata so dataset labels such as `"iv"` and `"cp"` resolve by
 //!   name instead of by dense numeric index
-//! - work with prediction or likelihood APIs across equation families
+//! - read prediction rows with [Predictions::prediction_rows] for either family
 //!
 //! # Equation Families
 //!
 //! - [`ODE`] for deterministic models that must be numerically integrated.
 //! - [`Analytical`] for supported closed-form models.
-//! - [`SDE`] for stochastic models that use particles.
 //!
 //! # Models And Drivers
 //!
 //! Each family is a driver that advances a model through a subject's events
 //! and caches the results. The model supplies the functions it evaluates: the
 //! shared [`Model`] trait (initial state, doses, lag, bioavailability,
-//! outputs) plus one family trait ([`OdeModel`], [`AnalyticalModel`],
-//! [`SdeModel`]).
+//! outputs) plus [`OdeModel`] or [`AnalyticalModel`].
 //!
-//! Handwritten models ([`NativeOde`], [`NativeAnalytical`], [`NativeSde`]) are
+//! Handwritten models ([`NativeOde`] and [`NativeAnalytical`]) are
 //! the default, so `ODE::new(...)` works as before. Models compiled from the
 //! DSL use the same drivers with a `JitModel`.
 //!
@@ -63,30 +61,47 @@ pub mod analytical;
 pub mod metadata;
 pub mod model;
 pub mod ode;
-pub mod sde;
+pub(crate) mod schedule;
 pub use analytical::*;
 pub use metadata::*;
 pub use model::{AttachMetadataError, Model};
 pub use ode::*;
 pub use pharmsol_dsl::{AnalyticalKernel, ModelKind};
-pub use sde::*;
 
-use crate::{
-    error_model::{AssayErrorModels, ErrorModelError},
-    OutputLabel, PharmsolError, Subject,
-};
+use super::predictions::Prediction;
+use crate::{PharmsolError, Subject};
 
-use super::likelihood::Prediction;
+// Keep the declaration on the equation, since a JitModel can be rewrapped
+// in a different driver. Clones share the original DSL text.
+#[cfg(feature = "regions")]
+#[derive(Clone, Debug)]
+enum RegionalSource {
+    Generated(&'static str),
+    #[cfg(feature = "dsl")]
+    Compiled(std::sync::Arc<str>),
+}
+
+#[cfg(feature = "regions")]
+impl RegionalSource {
+    fn as_str(&self) -> &str {
+        match self {
+            Self::Generated(source) => source,
+            #[cfg(feature = "dsl")]
+            Self::Compiled(source) => source,
+        }
+    }
+}
 
 /// Prediction container returned by an [`Equation`].
 pub trait Predictions {
     /// Get all predictions as a vector.
-    ///
-    /// Particle containers return the mean prediction across particles.
     fn get_predictions(&self) -> Vec<Prediction>;
 
-    /// Calculate the log-likelihood of the predictions given an error model.
-    fn log_likelihood(&self, error_models: &AssayErrorModels) -> Result<f64, PharmsolError>;
+    /// Read a trajectory without copying it when the container can lend its rows.
+    /// Custom containers can keep implementing only [get_predictions](Self::get_predictions).
+    fn prediction_rows(&self) -> std::borrow::Cow<'_, [Prediction]> {
+        self.get_predictions().into()
+    }
 }
 
 /// Trait for enabling prediction caching on equation types.
@@ -139,9 +154,8 @@ pub trait Cache: Sized {
 
 /// A model that can be simulated against subject data.
 ///
-/// [`Equation`] is the shared interface of the [`ODE`], [`Analytical`], and
-/// [`SDE`] families, whether their model functions are handwritten closures or
-/// compiled from the DSL.
+/// [`Equation`] is shared by [`ODE`] and [`Analytical`] models, whether
+/// written in Rust or compiled from the DSL.
 ///
 /// Subject data enters this layer through public labels on dose and observation
 /// events. If the equation carries metadata, those labels are resolved by exact
@@ -152,12 +166,23 @@ pub trait Cache: Sized {
 /// [`Parameters`](crate::Parameters) dereferences to a slice, so
 /// `&parameters` can be passed directly.
 pub trait Equation: Clone + Send + Sync + 'static {
-    /// Prediction container: [`SubjectPredictions`](crate::prelude::simulator::SubjectPredictions)
-    /// for deterministic models, a particle matrix for [`SDE`].
+    /// Predictions for one subject.
     type P: Predictions;
 
     /// Validated metadata attached to this equation, if any.
     fn metadata(&self) -> Option<&ValidatedModelMetadata>;
+
+    /// DSL source for the same model, when available for regional simulation.
+    ///
+    /// [`ode!`](crate::ode!) and [`analytical!`](crate::analytical!) retain source
+    /// for supported declarations. With the `dsl` feature, `compile_module_source_to_runtime` also
+    /// retains single-model ODE and analytical declarations. Implementors must
+    /// return `None` if they cannot guarantee that the equations, labels and
+    /// parameter order match the source.
+    #[cfg(feature = "regions")]
+    fn regional_source(&self) -> Option<&str> {
+        None
+    }
 
     /// Number of state variables.
     fn nstates(&self) -> usize;
@@ -169,85 +194,17 @@ pub trait Equation: Clone + Send + Sync + 'static {
     ///
     /// Results may be served from the equation's cache.
     fn predict(&self, subject: &Subject, parameters: &[f64]) -> Result<Self::P, PharmsolError>;
-
-    /// Log-likelihood of the subject's observations.
-    ///
-    /// Uses observation-based sigma, appropriate for non-parametric algorithms.
-    /// For parametric algorithms (SAEM, FOCE), use [`crate::ResidualErrorModels`]
-    /// directly.
-    fn log_likelihood(
-        &self,
-        subject: &Subject,
-        parameters: &[f64],
-        error_models: &AssayErrorModels,
-    ) -> Result<f64, PharmsolError>;
-
-    /// Simulate a subject and, when error models are given, also return the
-    /// likelihood (not log-likelihood) of its observations.
-    ///
-    /// The default scores the returned predictions, so it simulates once.
-    fn simulate(
-        &self,
-        subject: &Subject,
-        parameters: &[f64],
-        error_models: Option<&AssayErrorModels>,
-    ) -> Result<(Self::P, Option<f64>), PharmsolError> {
-        if let Some(error_models) = error_models {
-            self.validate_error_models(error_models)?;
-        }
-        let predictions = self.predict(subject, parameters)?;
-        let likelihood = match error_models {
-            Some(error_models) => Some(predictions.log_likelihood(error_models)?.exp()),
-            None => None,
-        };
-        Ok((predictions, likelihood))
-    }
-
-    /// Check that every label names one of this equation's outputs.
-    ///
-    /// Run once per call, before simulating, so an error model for an output
-    /// the equation does not declare fails up front instead of being ignored.
-    #[doc(hidden)]
-    fn validate_output_labels<'a>(
-        &self,
-        labels: impl IntoIterator<Item = &'a OutputLabel>,
-    ) -> Result<(), PharmsolError> {
-        for label in labels {
-            let declared = match self.metadata() {
-                Some(metadata) => metadata.output_for_label(label.as_str()).is_some(),
-                None => label.index().is_some_and(|slot| slot < self.nouteqs()),
-            };
-            if !declared {
-                return Err(ErrorModelError::UnknownOutputLabel(label.to_string()).into());
-            }
-        }
-        Ok(())
-    }
-
-    /// [`Self::validate_output_labels`] for an assay error-model set.
-    #[doc(hidden)]
-    fn validate_error_models(&self, error_models: &AssayErrorModels) -> Result<(), PharmsolError> {
-        self.validate_output_labels(error_models.labels())
-    }
 }
 
-/// Hash parameter vectors to a u64 for cache key generation.
-#[inline(always)]
-pub(crate) fn parameters_hash(parameters: &[f64]) -> u64 {
-    salted_parameters_hash(parameters, 0)
-}
-
-/// [`parameters_hash`] combined with `salt`, e.g. a hash of solver settings
-/// that change the result.
+/// Hash the parameter vector together with settings that affect the result.
 #[inline(always)]
 pub(crate) fn salted_parameters_hash(parameters: &[f64], salt: u64) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = ahash::AHasher::default();
     salt.hash(&mut hasher);
     for &value in parameters {
-        // Normalize -0.0 to 0.0 for consistent hashing
-        let bits = if value == 0.0 { 0u64 } else { value.to_bits() };
-        bits.hash(&mut hasher);
+        // User callbacks may distinguish the signs of zero.
+        value.to_bits().hash(&mut hasher);
     }
     hasher.finish()
 }
