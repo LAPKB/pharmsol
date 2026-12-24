@@ -107,11 +107,10 @@ See [examples/dsl_runtime.rs](examples/dsl_runtime.rs) for the in-repo JIT flow 
 small analytical covariate example written both as DSL JIT source and as an
 `analytical!` model.
 
-Use `Equation::predict` to collect a trajectory or `Equation::visit_predictions` to
-process it without copying a cached trajectory. `Equation::predict_with` also
-returns the predictions from the same run. See the [visitor examples](tests/prediction_visitor.rs).
+Use `Equation::predict` for a trajectory. Built-in models share cached rows until modified.
+Generic code can read them with `Predictions::prediction_rows()`. See the [cache example](tests/prediction_rows.rs).
 
-The optional `regions` feature exposes model source and event schedules for
+The optional `regions` feature exposes model source and event ordering for
 downstream analysis. PMcore implements statistical observation models and
 regional bounds. Pmetrics records keep their censoring flags and C0–C3 fields
 when read, simulated and written.

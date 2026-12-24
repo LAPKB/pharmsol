@@ -176,7 +176,8 @@ pub(crate) fn resolve_output<M: Model>(
     Ok(outeq)
 }
 
-pub(crate) use super::schedule::{finish_schedule, InfusionDose, Schedule, Step};
+use super::schedule::order_steps;
+pub(crate) use super::schedule::{InfusionDose, Schedule, Step};
 
 /// Turn an occasion's events into the schedule a family driver runs.
 ///
@@ -213,7 +214,7 @@ pub(crate) fn prepare_occasion<'a, M: Model>(
                     input: resolve_input(model, infusion.input(), RouteKind::Infusion)?,
                 };
                 infusions.push(dose);
-                Step::Infusion(dose)
+                Step::Infusion(infusion)
             }
             Event::Observation(observation) => Step::Observation {
                 observation,
@@ -223,7 +224,8 @@ pub(crate) fn prepare_occasion<'a, M: Model>(
         steps.push(step);
     }
 
-    finish_schedule(steps, infusions)
+    order_steps(&mut steps)?;
+    Ok(Schedule { steps, infusions })
 }
 
 /// Fill `rates` with the total rate of every infusion running at `time`.
@@ -335,8 +337,9 @@ mod tests {
             observation: &o,
             outeq: 0,
         };
-        let plan = finish_schedule(vec![b, m], vec![]).unwrap();
-        assert!(matches!(plan.steps[0], Step::Observation { .. }));
-        assert!(matches!(plan.steps[1], Step::Bolus { .. }));
+        let mut steps = [b, m];
+        order_steps(&mut steps).unwrap();
+        assert!(matches!(steps[0], Step::Observation { .. }));
+        assert!(matches!(steps[1], Step::Bolus { .. }));
     }
 }

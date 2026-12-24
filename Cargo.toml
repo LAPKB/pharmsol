@@ -29,7 +29,7 @@ documentation = "https://lapkb.github.io/pharmsol/"
 
 [features]
 default = []
-# Retain equation source and expose the resolved schedules used by model analysis.
+# Retain equation source and share event ordering with model analysis.
 regions = ["pharmsol-macros/regions"]
 dsl = [
     "dep:cranelift",

@@ -1403,7 +1403,7 @@ mod tests {
             .expect("cache should be enabled")
             .insert(
                 model.prediction_key(&subject, &support_point),
-                std::sync::Arc::new(expected.clone()),
+                expected.clone(),
             );
 
         let dense = Equation::predict(&model, &subject, &support_point)
@@ -1416,22 +1416,7 @@ mod tests {
             .expect("predictions should come from the cache");
         assert_eq!(predictions.flat_predictions(), expected.flat_predictions());
 
-        struct Rows(usize);
-        impl crate::PredictionVisitor for Rows {
-            type Error = PharmsolError;
-            fn trajectory(
-                &mut self,
-                values: &[crate::prelude::Prediction],
-            ) -> Result<(), Self::Error> {
-                self.0 = values.len();
-                Ok(())
-            }
-        }
-        let mut rows = Rows(usize::MAX);
-        model
-            .visit_predictions(&subject, &parameters, &mut rows)
-            .unwrap();
-        assert_eq!(rows.0, expected.predictions().len());
+        assert!(std::ptr::eq(dense.predictions(), predictions.predictions()));
     }
 
     #[test]
@@ -1447,7 +1432,7 @@ mod tests {
         model
             .prediction_cache()
             .expect("cache should be enabled")
-            .insert(key, std::sync::Arc::new(expected.clone()));
+            .insert(key, expected.clone());
 
         let actual = compiled
             .predict(&subject, &parameters)

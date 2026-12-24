@@ -21,6 +21,7 @@ pub use three_compartment_models::*;
 pub use two_compartment_cl_models::*;
 pub use two_compartment_models::*;
 
+#[cfg(all(feature = "dsl", feature = "regions"))]
 use std::sync::Arc;
 
 use diffsol::{NalgebraContext, Vector};
@@ -33,7 +34,7 @@ use super::model::{
 use super::RegionalSource;
 use super::{salted_parameters_hash, Cache, Equation, ValidatedModelMetadata};
 use crate::prelude::simulator::SubjectPredictions;
-use crate::simulator::cache::{PredictionCache, PredictionKey, DEFAULT_CACHE_SIZE};
+use crate::simulator::cache::{PredictionKey, TrajectoryCache, DEFAULT_CACHE_SIZE};
 use crate::simulator::{AnalyticalEq, T, V};
 use crate::{data::Covariates, Occasion, PharmsolError, Subject};
 
@@ -65,7 +66,7 @@ pub struct Analytical<M = NativeAnalytical> {
     model: M,
     #[cfg(feature = "regions")]
     regional_source: Option<RegionalSource>,
-    cache: Option<PredictionCache>,
+    cache: Option<TrajectoryCache>,
 }
 
 #[cfg(feature = "regions")]
@@ -108,7 +109,7 @@ impl<M: AnalyticalModel> Analytical<M> {
             model,
             #[cfg(feature = "regions")]
             regional_source: None,
-            cache: Some(PredictionCache::new(DEFAULT_CACHE_SIZE)),
+            cache: Some(TrajectoryCache::new(DEFAULT_CACHE_SIZE)),
         }
     }
 
@@ -132,7 +133,7 @@ impl<M: AnalyticalModel> Analytical<M> {
     }
 
     #[cfg(all(test, feature = "dsl"))]
-    pub(crate) fn prediction_cache(&self) -> Option<&PredictionCache> {
+    pub(crate) fn prediction_cache(&self) -> Option<&TrajectoryCache> {
         self.cache.as_ref()
     }
 
@@ -146,21 +147,6 @@ impl<M: AnalyticalModel> Analytical<M> {
 
     pub fn state_index(&self, name: &str) -> Option<usize> {
         self.model.metadata()?.state_index(name)
-    }
-
-    /// Predictions for a subject, from the cache when possible.
-    fn predictions(
-        &self,
-        subject: &Subject,
-        parameters: &[f64],
-    ) -> Result<Arc<SubjectPredictions>, PharmsolError> {
-        let simulate = || self.solve(subject, parameters).map(Arc::new);
-        match &self.cache {
-            Some(cache) => {
-                cache.get_or_try_insert(self.prediction_key(subject, parameters), simulate)
-            }
-            None => simulate(),
-        }
     }
 
     pub(crate) fn prediction_key(&self, subject: &Subject, parameters: &[f64]) -> PredictionKey {
@@ -179,12 +165,12 @@ impl<M: AnalyticalModel> Analytical<M> {
 
         let p = V::from_vec(parameters.to_vec(), NalgebraContext::new());
         let mut scratch = Scratch::new(&self.model, parameters.len());
-        let mut output = SubjectPredictions::for_subject(subject);
+        let mut output = SubjectPredictions::rows_for(subject);
         for occasion in subject.occasions() {
             self.simulate_occasion(occasion, &p, &mut scratch, &mut output)
                 .map_err(in_context)?;
         }
-        Ok(output)
+        Ok(output.into())
     }
 
     fn simulate_occasion(
@@ -192,7 +178,7 @@ impl<M: AnalyticalModel> Analytical<M> {
         occasion: &Occasion,
         p: &V,
         scratch: &mut Scratch,
-        output: &mut SubjectPredictions,
+        output: &mut Vec<super::Prediction>,
     ) -> Result<(), PharmsolError> {
         let covariates = occasion.covariates();
         let mut ws = self.model.workspace();
@@ -224,7 +210,7 @@ impl<M: AnalyticalModel> Analytical<M> {
                         &scratch.rates,
                         &mut scratch.y,
                     )?;
-                    output.add_prediction(
+                    output.push(
                         observation.to_prediction(scratch.y[outeq], x.batch_as_slice(0).to_vec()),
                     );
                 }
@@ -263,7 +249,9 @@ impl<M: AnalyticalModel> Analytical<M> {
             return Ok(());
         }
 
-        let mut breakpoints = vec![start, end];
+        let breakpoints = &mut scratch.breakpoints;
+        breakpoints.clear();
+        breakpoints.extend([start, end]);
         for infusion in infusions {
             let begin = infusion.time;
             let finish = infusion.end();
@@ -308,6 +296,7 @@ fn fill_segment_rates(infusions: &[InfusionDose], from: f64, to: f64, rates: &mu
 
 /// Buffers reused across a subject's occasions.
 struct Scratch {
+    breakpoints: Vec<f64>,
     /// Structural parameters of the current step.
     p: V,
     /// Outputs at an observation.
@@ -320,6 +309,7 @@ impl Scratch {
     fn new(model: &impl Model, nparams: usize) -> Self {
         let ctx = NalgebraContext::new();
         Self {
+            breakpoints: Vec::new(),
             p: V::zeros(nparams, ctx),
             y: V::zeros(model.noutputs(), ctx),
             rates: V::zeros(model.ninputs(), ctx),
@@ -329,12 +319,12 @@ impl Scratch {
 
 impl<M: AnalyticalModel> Cache for Analytical<M> {
     fn with_cache_capacity(mut self, size: usize) -> Self {
-        self.cache = Some(PredictionCache::new(size));
+        self.cache = Some(TrajectoryCache::new(size));
         self
     }
 
     fn enable_cache(mut self) -> Self {
-        self.cache = Some(PredictionCache::new(DEFAULT_CACHE_SIZE));
+        self.cache = Some(TrajectoryCache::new(DEFAULT_CACHE_SIZE));
         self
     }
 
@@ -375,29 +365,13 @@ impl<M: AnalyticalModel> Equation for Analytical<M> {
         subject: &Subject,
         parameters: &[f64],
     ) -> Result<SubjectPredictions, PharmsolError> {
-        self.predictions(subject, parameters)
-            .map(Arc::unwrap_or_clone)
-    }
-
-    #[inline]
-    fn visit_predictions<T: super::PredictionVisitor>(
-        &self,
-        subject: &Subject,
-        parameters: &[f64],
-        visitor: &mut T,
-    ) -> Result<(), T::Error> {
-        visitor.trajectory(self.predictions(subject, parameters)?.predictions())
-    }
-
-    fn predict_with<T: super::PredictionVisitor>(
-        &self,
-        subject: &Subject,
-        parameters: &[f64],
-        visitor: &mut T,
-    ) -> Result<SubjectPredictions, T::Error> {
-        let predictions = self.predict(subject, parameters)?;
-        visitor.trajectory(predictions.predictions())?;
-        Ok(predictions)
+        let simulate = || self.solve(subject, parameters);
+        match &self.cache {
+            Some(cache) => {
+                cache.get_or_try_insert(self.prediction_key(subject, parameters), simulate)
+            }
+            None => simulate(),
+        }
     }
 }
 

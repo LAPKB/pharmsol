@@ -38,9 +38,11 @@ pub(crate) type PredictionKey = (u64, u64);
 /// so cloned equations share cache hits.
 pub struct SimulationCache<K, V>(Arc<Cache<K, V>>);
 
-/// Subject predictions of [`ODE`](crate::ODE) and
-/// [`Analytical`](crate::simulator::equation::Analytical) models.
+/// A caller-managed cache of shared subject predictions.
 pub type PredictionCache = SimulationCache<PredictionKey, Arc<SubjectPredictions>>;
+
+// A SubjectPredictions already shares its rows. The drivers need no outer Arc.
+pub(crate) type TrajectoryCache = SimulationCache<PredictionKey, SubjectPredictions>;
 
 impl<K: Eq + Hash + Clone, V: Clone> SimulationCache<K, V> {
     /// Create a cache with a given maximum number of entries.

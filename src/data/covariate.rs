@@ -499,7 +499,12 @@ impl Covariates {
     }
 
     /// Collect exact covariate discontinuity and derivative-knot times.
+    #[cfg(feature = "regions")]
     pub fn ode_breakpoint_times(&self) -> Result<Vec<f64>, CovariateError> {
+        self.breakpoints()
+    }
+
+    pub(crate) fn breakpoints(&self) -> Result<Vec<f64>, CovariateError> {
         let mut breakpoints = Vec::new();
         for covariate in self.covariates.values() {
             breakpoints.extend(covariate.ode_breakpoint_times()?);

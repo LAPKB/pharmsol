@@ -5,30 +5,35 @@ pub use prediction::Prediction;
 
 use crate::Predictions;
 use ndarray::{Array2, ShapeBuilder};
+use std::{borrow::Cow, sync::Arc};
 
 /// All predictions for one subject in simulation order.
+/// Clones share their rows until [add_prediction](Self::add_prediction) is called.
 #[derive(Debug, Clone, Default)]
 pub struct SubjectPredictions {
-    predictions: Vec<Prediction>,
+    predictions: Arc<Vec<Prediction>>,
 }
 
 impl Predictions for SubjectPredictions {
     fn get_predictions(&self) -> Vec<Prediction> {
-        self.predictions.clone()
+        self.predictions.to_vec()
+    }
+
+    #[inline]
+    fn prediction_rows(&self) -> Cow<'_, [Prediction]> {
+        Cow::Borrowed(self.predictions())
     }
 }
 
 impl SubjectPredictions {
-    pub(crate) fn for_subject(subject: &crate::Subject) -> Self {
+    pub(crate) fn rows_for(subject: &crate::Subject) -> Vec<Prediction> {
         let n = subject
             .occasions()
             .iter()
             .flat_map(|o| o.events())
             .filter(|e| matches!(e, crate::Event::Observation(_)))
             .count();
-        Self {
-            predictions: Vec::with_capacity(n),
-        }
+        Vec::with_capacity(n)
     }
 
     /// Sum of squared errors over all observed predictions.
@@ -44,7 +49,7 @@ impl SubjectPredictions {
     /// # Parameters
     /// - `prediction`: The prediction to add
     pub fn add_prediction(&mut self, prediction: Prediction) {
-        self.predictions.push(prediction);
+        Arc::make_mut(&mut self.predictions).push(prediction);
     }
 
     /// Get a reference to the vector of predictions.
@@ -70,7 +75,9 @@ impl SubjectPredictions {
 
 impl From<Vec<Prediction>> for SubjectPredictions {
     fn from(predictions: Vec<Prediction>) -> Self {
-        Self { predictions }
+        Self {
+            predictions: Arc::new(predictions),
+        }
     }
 }
 

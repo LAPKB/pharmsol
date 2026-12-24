@@ -8,7 +8,7 @@
 //! - choose between ODE and analytical models
 //! - attach metadata so dataset labels such as `"iv"` and `"cp"` resolve by
 //!   name instead of by dense numeric index
-//! - work with prediction and visitor APIs across equation families
+//! - read prediction rows with [Predictions::prediction_rows] for either family
 //!
 //! # Equation Families
 //!
@@ -96,17 +96,12 @@ impl RegionalSource {
 pub trait Predictions {
     /// Get all predictions as a vector.
     fn get_predictions(&self) -> Vec<Prediction>;
-}
 
-/// Consume simulation output without copying a cached trajectory.
-///
-/// A visitor may accumulate its own result. Callbacks run on the calling thread.
-pub trait PredictionVisitor {
-    /// Errors from either the simulator or the visitor.
-    type Error: From<PharmsolError>;
-
-    /// All predictions for one subject, in simulation order.
-    fn trajectory(&mut self, predictions: &[Prediction]) -> Result<(), Self::Error>;
+    /// Read a trajectory without copying it when the container can lend its rows.
+    /// Custom containers can keep implementing only [get_predictions](Self::get_predictions).
+    fn prediction_rows(&self) -> std::borrow::Cow<'_, [Prediction]> {
+        self.get_predictions().into()
+    }
 }
 
 /// Trait for enabling prediction caching on equation types.
@@ -199,28 +194,6 @@ pub trait Equation: Clone + Send + Sync + 'static {
     ///
     /// Results may be served from the equation's cache.
     fn predict(&self, subject: &Subject, parameters: &[f64]) -> Result<Self::P, PharmsolError>;
-
-    /// Deliver predictions to a visitor, including on cache hits.
-    fn visit_predictions<T: PredictionVisitor>(
-        &self,
-        subject: &Subject,
-        parameters: &[f64],
-        visitor: &mut T,
-    ) -> Result<(), T::Error> {
-        visitor.trajectory(&self.predict(subject, parameters)?.get_predictions())
-    }
-
-    /// Return the trajectory while also passing it to a visitor.
-    fn predict_with<T: PredictionVisitor>(
-        &self,
-        subject: &Subject,
-        parameters: &[f64],
-        visitor: &mut T,
-    ) -> Result<Self::P, T::Error> {
-        let predictions = self.predict(subject, parameters)?;
-        visitor.trajectory(&predictions.get_predictions())?;
-        Ok(predictions)
-    }
 }
 
 /// Hash the parameter vector together with settings that affect the result.

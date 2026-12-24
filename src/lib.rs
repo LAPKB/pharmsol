@@ -117,14 +117,14 @@ pub mod nca;
 pub mod optimize;
 mod parameter_order;
 mod parameters;
-/// Shared model metadata and resolved schedules for deterministic model analysis.
+/// Model metadata and shared event ordering for deterministic model analysis.
 /// This feature retains the equation source without requiring an interval library.
 #[cfg(feature = "regions")]
 pub mod model_source {
     pub use crate::model_info::RuntimeModelInfo;
     pub use crate::simulator::equation::{
         ode::advance::validate_resolved_ode_schedule,
-        schedule::{finish_schedule, InfusionDose, Schedule, Step},
+        schedule::{order_steps, Step},
     };
 }
 pub mod simulator;
@@ -142,8 +142,7 @@ pub use crate::simulator::equation::{
     self,
     ode::{ExplicitRkTableau, OdeSolver, SdirkTableau},
     Analytical, AnalyticalKernel, Cache, Equation, ModelKind, ModelMetadata, ModelMetadataError,
-    NameDomain, PredictionVisitor, Predictions, RouteInputPolicy, RouteKind,
-    ValidatedModelMetadata, ODE,
+    NameDomain, Predictions, RouteInputPolicy, RouteKind, ValidatedModelMetadata, ODE,
 };
 pub use error::PharmsolError;
 pub use nalgebra::dmatrix;
@@ -323,7 +322,7 @@ pub mod prelude {
         pub use crate::simulator::{
             cache::{self, PredictionCache, DEFAULT_CACHE_SIZE},
             equation,
-            equation::{Equation, PredictionVisitor},
+            equation::Equation,
             predictions::{PopulationPredictions, Prediction, SubjectPredictions},
         };
     }
@@ -334,7 +333,7 @@ pub mod prelude {
         equation::{
             self,
             ode::{ExplicitRkTableau, OdeSolver, SdirkTableau},
-            Equation, PredictionVisitor,
+            Equation,
         },
         predictions::{Prediction, SubjectPredictions},
     };
