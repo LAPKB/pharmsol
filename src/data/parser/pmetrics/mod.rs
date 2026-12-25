@@ -28,6 +28,7 @@ mod row;
 #[path = "tests.rs"]
 mod csv_tests;
 
+pub(super) use row::build_data_checked;
 pub use row::{build_data, DataError, DataRow, DataRowBuilder};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -397,7 +398,7 @@ where
 
 /// Rewrite an integer written with a zero fraction (`1.0`, `2.00`) to its
 /// integer text. Any other label is returned unchanged.
-fn normalize_numeric_label(label: String) -> String {
+pub(super) fn normalize_numeric_label(label: String) -> String {
     match label.split_once('.') {
         Some((integer, fraction))
             if !integer.is_empty()

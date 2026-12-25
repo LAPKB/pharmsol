@@ -594,6 +594,14 @@ impl DataRowBuilder {
 /// assert_eq!(data.subjects()[0].occasions().len(), 2);
 /// ```
 pub fn build_data(rows: impl IntoIterator<Item = DataRow>) -> Result<Data, DataError> {
+    build_data_checked(rows, |_, _, _| Ok(()))
+}
+
+/// Check each occasion after ADDL expansion, while source record order is still available.
+pub(crate) fn build_data_checked(
+    rows: impl IntoIterator<Item = DataRow>,
+    check: impl Fn(&str, usize, &[Event]) -> Result<(), DataError>,
+) -> Result<Data, DataError> {
     // Group rows by subject ID
     let mut rows_map: std::collections::HashMap<String, Vec<DataRow>> =
         std::collections::HashMap::new();
@@ -654,6 +662,8 @@ pub fn build_data(rows: impl IntoIterator<Item = DataRow>) -> Result<Data, DataE
                     }
                 }
             }
+
+            check(&id, block_index, &events)?;
 
             // Set occasion index on all events
             events.iter_mut().for_each(|e| e.set_occasion(block_index));
