@@ -330,7 +330,9 @@ pub mod prelude {
     pub mod data {
         pub use crate::data::{
             error_model::{AssayErrorModel, AssayErrorModels},
-            parser::{read_pmetrics, DataError, DataRow, DataRowBuilder},
+            parser::{
+                read_monolix, read_nonmem, read_pmetrics, DataError, DataRow, DataRowBuilder,
+            },
             residual_error::{ResidualErrorModel, ResidualErrorModels},
             Covariates, Data, Event, Occasion, Subject,
         };

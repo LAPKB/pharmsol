@@ -30,10 +30,9 @@
 //! # Choose A Data Input Path
 //!
 //! - Use `Subject::builder` when you are authoring a schedule directly in Rust.
-//! - Use [`row::DataRow`] and [`row::DataRowBuilder`] for the existing
-//!   Pmetrics-shaped row ingestion API.
-//! - Use [`parser::read_pmetrics`] when you are loading a Pmetrics-style file
-//!   from disk.
+//! - Use [`parser::DataRow`] and [`parser::DataRowBuilder`] for row-shaped input.
+//! - Use [`parser::read_pmetrics`], [`parser::read_monolix`] or
+//!   [`parser::read_nonmem`] to read a data file.
 //! - Use [`Event`] variants directly when you already have validated event
 //!   records and need lower-level control than the builder offers.
 //!

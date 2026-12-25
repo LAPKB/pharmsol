@@ -64,6 +64,29 @@ let predictions = analytical
     .unwrap();
 ```
 
+## Reading data
+
+Use the reader for your table's column names.
+
+```rust
+use pharmsol::prelude::data::{read_monolix, read_nonmem};
+
+let nonmem = read_nonmem("study.csv")?;
+let monolix = read_monolix("study.txt")?;
+```
+
+| Reader | Required headers | Dose input | Observation output |
+|---|---|---|---|
+| `read_nonmem` | `ID`, `TIME`, and `AMT` or `DV` | `CMT` | `DVID`, then `CMT` |
+| `read_monolix` | `ID`, `TIME`, and `AMT` or `Y` (also `DV`, `OBS`, `CONC`) | `ADM` | `YTYPE`, `OBSID` or `DVID` |
+| `read_pmetrics` | `ID`, `TIME`, `EVID` | `INPUT` | `OUTEQ` |
+
+The Monolix and NONMEM readers accept headered text tables only. Apply column
+mappings, row filters and transformations from `.mlxtran`, `.ctl` or `.mod`
+files before importing. Use numeric times and covariates. Missing route and
+output labels default to `"1"`. See the [parser documentation](https://lapkb.github.io/pharmsol/pharmsol/data/parser/)
+for event ordering, supported columns and limitations.
+
 ## Modeling Surfaces
 
 Here is the same one-compartment IV setup written as an ODE:
