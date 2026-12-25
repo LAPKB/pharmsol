@@ -84,8 +84,14 @@ let monolix = read_monolix("study.txt")?;
 The Monolix and NONMEM readers accept headered text tables only. Apply column
 mappings, row filters and transformations from `.mlxtran`, `.ctl` or `.mod`
 files before importing. Use numeric times and covariates. Missing route and
-output labels default to `"1"`. See the [parser documentation](https://lapkb.github.io/pharmsol/pharmsol/data/parser/)
-for event ordering, supported columns and limitations.
+output labels default to `"1"`.
+
+At equal times pharmsol evaluates observations before doses. The Monolix reader
+rejects simultaneous doses and observations because Monolix doses first.
+The NONMEM reader accepts pre-dose observations at the same time as a dose
+and requires each individual's ID to appear in one contiguous block. See the
+[parser documentation](https://lapkb.github.io/pharmsol/pharmsol/data/parser/)
+for supported columns and limitations.
 
 ## Modeling Surfaces
 

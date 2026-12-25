@@ -84,10 +84,10 @@ fn delimited_tables_preserve_quoted_ids_and_prediction_only_rows() {
 }
 
 #[test]
-fn monolix_handles_ignored_values_censoring_and_combined_rows() {
+fn monolix_handles_ignored_values_and_censoring() {
     let data = Data::from_monolix_csv_bytes(
         b"ID;TIME;AMT;RATE;DV;OBSID;MDV;CENS;LIMIT;WT\n\
-          A;0;10;-1;0;cp;0;0;.;60\n\
+          A;0;10;-1;0;cp;1;0;.;60\n\
           A;1;.;.;ignored;cp;2;.;.;61\n\
           A;2;.;.;0.5;cp;0;1;.;.\n\
           A;3;.;.;100;pd;0;-1;.;.\n",
@@ -95,13 +95,91 @@ fn monolix_handles_ignored_values_censoring_and_combined_rows() {
     .unwrap();
     let occ = &data.subjects()[0].occasions()[0];
     assert!(matches!(occ.events(),
-        [Event::Observation(first), Event::Bolus(b), Event::Observation(low), Event::Observation(high)]
-        if first.value() == Some(0.0) && b.input() == 1 && b.amount() == 10.0
+        [Event::Bolus(b), Event::Observation(low), Event::Observation(high)]
+        if b.input() == 1 && b.amount() == 10.0
         && low.outeq().as_str() == "cp" && low.censoring() == Censor::BLOQ
         && high.outeq().as_str() == "pd" && high.censoring() == Censor::ALOQ));
     assert_eq!(
         occ.covariates().get_covariate("wt").unwrap().observations(),
         [(0.0, 60.0), (1.0, 61.0)]
+    );
+}
+
+#[test]
+fn monolix_rejects_simultaneous_doses_and_observations_in_either_order() {
+    for rows in ["A,2,100,10", "A,2,100,.\nA,2,.,10", "A,2,.,10\nA,2,100,."] {
+        let input = format!("ID,TIME,AMT,Y\n{rows}");
+        let err = Data::from_monolix_csv_bytes(input.as_bytes())
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("subject `A`") && err.contains("time 2") && err.contains("post-dose"),
+            "{err}"
+        );
+    }
+}
+
+#[test]
+fn nonmem_preserves_pre_dose_samples_and_rejects_post_dose_samples_at_the_same_time() {
+    let data =
+        Data::from_nonmem_csv_bytes(b"ID,TIME,EVID,AMT,DV\nA,0,0,.,0\nA,-0,1,100,.\nA,1,0,.,9")
+            .unwrap();
+    assert!(matches!(data.subjects()[0].occasions()[0].events(),
+        [Event::Observation(pre), Event::Bolus(_), Event::Observation(post)]
+        if pre.value() == Some(0.0) && post.value() == Some(9.0)));
+
+    let err =
+        Data::from_nonmem_csv_bytes(b"ID,TIME,EVID,AMT,DV\nA,0,1,100,.\nA,0,2,.,.\nA,0,0,.,10")
+            .unwrap_err()
+            .to_string();
+    assert!(
+        err.contains("subject `A`") && err.contains("time 0") && err.contains("post-dose"),
+        "{err}"
+    );
+}
+
+#[test]
+fn tied_events_are_checked_after_dose_expansion_within_each_occasion() {
+    for read in [Data::from_monolix_csv_bytes, Data::from_nonmem_csv_bytes] {
+        let err = read(b"ID,TIME,EVID,AMT,ADDL,II,DV\nA,0,1,100,2,8,.\nA,16,0,.,.,.,10")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("time 16"), "{err}");
+
+        let data =
+            read(b"ID,TIME,EVID,AMT,DV\nA,0,1,100,.\nA,0,3,.,.\nA,0,0,.,10\nB,0,1,20,.").unwrap();
+        assert_eq!(data.get_subject("A").unwrap().occasions().len(), 2);
+    }
+}
+
+#[test]
+fn timing_checks_include_predictions_but_skip_ignored_measurements() {
+    for read in [Data::from_monolix_csv_bytes, Data::from_nonmem_csv_bytes] {
+        let input = "ID,TIME,EVID,AMT,RATE,MDV,DV\nA,0,4,50,10,1,.\nA,0,0,.,.,";
+        let err = read(format!("{input}0,.").as_bytes())
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("post-dose"), "{err}");
+
+        let data = read(format!("{input}1,10").as_bytes()).unwrap();
+        assert!(matches!(
+            data.subjects()[0].occasions()[0].events(),
+            [Event::Infusion(_)]
+        ));
+    }
+}
+
+#[test]
+fn only_nonmem_requires_contiguous_subject_blocks() {
+    let input = b"ID,TIME,AMT,DV\n1,0,100,.\n2,0,50,.\n1,1,.,9";
+    let err = Data::from_nonmem_csv_bytes(input).unwrap_err().to_string();
+    assert!(err.contains("ID `1`") && err.contains("block"), "{err}");
+
+    let data = Data::from_monolix_csv_bytes(input).unwrap();
+    assert_eq!(data.subjects().len(), 2);
+    assert_eq!(
+        data.get_subject("1").unwrap().occasions()[0].events().len(),
+        2
     );
 }
 

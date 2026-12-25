@@ -28,6 +28,7 @@ mod row;
 #[path = "tests.rs"]
 mod csv_tests;
 
+pub(super) use row::build_data_checked;
 pub use row::{build_data, DataError, DataRow, DataRowBuilder};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]

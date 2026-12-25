@@ -1,7 +1,10 @@
 //! Headered Monolix and NONMEM tables share the same event assembly path.
 
-use super::{build_data, pmetrics::normalize_numeric_label, DataError, DataRow};
-use crate::data::{Censor, Data};
+use super::{
+    pmetrics::{build_data_checked, normalize_numeric_label},
+    DataError, DataRow,
+};
+use crate::data::{Censor, Data, Event};
 use csv::{ReaderBuilder, StringRecord, Trim};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -11,6 +14,9 @@ use std::path::Path;
 /// Supply `ID`, `TIME` and at least one of `AMT` and `DV`. Apply `$INPUT`
 /// mappings and `$DATA` filters first. Control streams, compartment switching
 /// and model-defined rates are unsupported.
+///
+/// Each individual needs a unique `ID` in one contiguous block. At a shared
+/// time, only observations recorded before the dose can be imported.
 ///
 /// `CMT` labels the dose input or observation output. A supplied `DVID`
 /// takes precedence on observations. Absent or zero compartments use label
@@ -31,9 +37,11 @@ pub fn read_nonmem(path: impl AsRef<Path>) -> Result<Data, DataError> {
 /// Read a Monolix data table after applying project column tags and filters.
 ///
 /// Supply `ID`, `TIME` and at least one of `AMT` (`AMOUNT`) and `Y` (`DV`,
-/// `OBS`, `OBSERVATION`, `CONC`). Without `EVID`, one row can contain both
-/// a dose and a measurement. `ADM` (`ADMID`) labels the input and `YTYPE`
+/// `OBS`, `OBSERVATION`, `CONC`). `ADM` (`ADMID`) labels the input and `YTYPE`
 /// (`OBSID`, `DVID`) labels the output. Both default to `"1"`.
+///
+/// Monolix doses before observing at a shared time. The reader rejects such
+/// pairs, including a dose and a measurement on one row without `EVID`.
 ///
 /// Use `TINF` (`DUR`, `DURATION`) or `RATE` for infusions. Nonpositive
 /// values indicate a bolus. `MDV=1` or `2` ignores the observation while
@@ -121,7 +129,47 @@ fn read_table(bytes: &[u8], format: Format) -> Result<Data, DataError> {
             .append(&mut rows, &mut last_occasion)
             .map_err(|why| DataError::InvalidDataRow(format!("row {}: {why}", index + 2)))?;
     }
-    build_data(rows)
+    if format == Format::Nonmem {
+        // NONMEM starts a new individual at each change of ID. Grouping by ID
+        // would otherwise combine distinct individuals and their dose histories.
+        let mut ids = HashSet::new();
+        for block in rows.chunk_by(|a, b| a.id == b.id) {
+            let id = block[0].id();
+            if !ids.insert(id) {
+                return Err(DataError::InvalidDataRow(format!(
+                    "NONMEM ID `{id}` starts another block. Assign each individual a unique ID before import"
+                )));
+            }
+        }
+    }
+    build_data_checked(rows, |id, occasion, events| {
+        check_event_order(format, id, occasion, events)
+    })
+}
+
+fn check_event_order(
+    format: Format,
+    id: &str,
+    occasion: usize,
+    events: &[Event],
+) -> Result<(), DataError> {
+    // At a shared time Monolix always doses first. NONMEM follows record
+    // order, so only an observation followed by a dose can be represented.
+    let mut last_was_dose = HashMap::new();
+    for event in events {
+        let time = event.time();
+        let is_dose = !matches!(event, Event::Observation(_));
+        let Some(was_dose) = last_was_dose.insert(time.to_bits(), is_dose) else {
+            continue;
+        };
+        if was_dose == is_dose || (format == Format::Nonmem && is_dose) {
+            continue;
+        }
+        return Err(DataError::InvalidDataRow(format!(
+            "cannot import a post-dose observation for subject `{id}` in occasion {occasion} at time {time}. At equal times pharmsol evaluates observations before doses"
+        )));
+    }
+    Ok(())
 }
 
 struct Columns {
@@ -215,6 +263,8 @@ impl Record<'_> {
     ) -> Result<(), String> {
         let id = self.field("ID").ok_or("missing ID")?;
         let time = self.number("TIME")?.ok_or("missing TIME")?;
+        // Treat -0 and 0 as the same instant for both validation and sorting.
+        let time = if time == 0.0 { 0.0 } else { time };
         let mlx = self.format == Format::Monolix;
         let mdv = self.number("MDV")?.unwrap_or(0.0);
         if !matches!(mdv, 0.0 | 1.0) && !(mlx && mdv == 2.0) {
@@ -277,7 +327,8 @@ impl Record<'_> {
         let cmt = cmt.unwrap_or("1");
         if matches!(evid, 1 | 4) {
             self.dose(&mut row, amount.ok_or("dose requires AMT")?, cmt)?;
-            // Without EVID a Monolix line can supply both a dose and a measurement.
+            // Keep both events on a combined Monolix line so the ordering
+            // check catches the same conflict as it would on separate lines.
             if mlx && explicit.is_none() && mdv == 0.0 && self.field("DV").is_some() {
                 rows.push(row);
                 row = DataRow::builder(id, time).build();

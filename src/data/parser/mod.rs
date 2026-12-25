@@ -25,9 +25,14 @@
 //!   categories as numbers. Names are lowercased. Interpolation is linear
 //!   unless the name ends in `!` for carry-forward.
 //!
-//! Values are imported into pharmsol's event model. Check route and output
-//! labels against your model. At identical times pharmsol evaluates observations
-//! before doses, including when both came from one Monolix row.
+//! Check route and output labels against your model. At identical times
+//! pharmsol evaluates observations before doses. The readers reject conflicting
+//! event orders within an occasion, including doses expanded from `ADDL`.
+//!
+//! - Monolix gives doses priority, so a dose and observation cannot share
+//!   a time, even on separate rows. Interleaved subject IDs are allowed.
+//! - NONMEM uses record order. At a shared time, all observations must precede
+//!   all doses. Each subject must have a unique ID in one contiguous block.
 
 mod event_table;
 pub mod pmetrics;
