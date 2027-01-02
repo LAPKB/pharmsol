@@ -157,7 +157,11 @@ impl<M: AnalyticalModel> Analytical<M> {
         let mut x = V::zeros(self.model.nstates(), NalgebraContext::new());
         self.model.init(&mut ws, 0.0, p, covariates, &mut x)?;
 
+        let mut infusions = InfusionWindow::new(&schedule.infusions);
         for (index, step) in schedule.steps.iter().enumerate() {
+            // Every infusion start has its own step. Until the next event,
+            // only the current infusions can contribute or end.
+            let current = infusions.at(step.time());
             match *step {
                 Step::Bolus {
                     time,
@@ -170,7 +174,7 @@ impl<M: AnalyticalModel> Analytical<M> {
                 // Infusions enter through the rates of each step.
                 Step::Infusion(_) => {}
                 Step::Observation { observation, outeq } => {
-                    fill_active_rates(&schedule.infusions, observation.time(), &mut scratch.rates);
+                    fill_active_rates(current, observation.time(), &mut scratch.rates);
                     scratch.y.fill(0.0);
                     self.model.outputs(
                         &mut ws,
@@ -193,7 +197,7 @@ impl<M: AnalyticalModel> Analytical<M> {
                     &mut x,
                     p,
                     covariates,
-                    &schedule.infusions,
+                    current,
                     step.time(),
                     next.time(),
                     scratch,
@@ -249,6 +253,49 @@ impl<M: AnalyticalModel> Analytical<M> {
             )?;
         }
         Ok(())
+    }
+}
+
+/// Infusions that can still contribute at the current event. Keep source
+/// order so floating-point addition agrees with a full scan.
+struct InfusionWindow<'a> {
+    pending: &'a [InfusionDose],
+    active: Vec<InfusionDose>,
+}
+
+impl<'a> InfusionWindow<'a> {
+    fn new(doses: &'a [InfusionDose]) -> Self {
+        // Manually edited occasions can be out of order. In that case the
+        // rate filters below also check for doses that have not yet started.
+        if doses.is_sorted_by(|a, b| a.time <= b.time) {
+            Self {
+                pending: doses,
+                active: Vec::new(),
+            }
+        } else {
+            Self {
+                pending: &[],
+                active: doses.to_vec(),
+            }
+        }
+    }
+
+    /// Query in nondecreasing order. Filter the returned candidates for
+    /// either a closed observation interval or a whole integration segment.
+    fn at(&mut self, time: f64) -> &[InfusionDose] {
+        // Observations see both endpoints, including starts whose dose step
+        // follows the observation at the same time.
+        self.active.retain(|dose| dose.end() >= time);
+        while let Some((dose, rest)) = self.pending.split_first() {
+            if dose.time > time {
+                break;
+            }
+            if dose.end() >= time {
+                self.active.push(*dose);
+            }
+            self.pending = rest;
+        }
+        &self.active
     }
 }
 
