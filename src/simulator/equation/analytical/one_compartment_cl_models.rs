@@ -1,7 +1,9 @@
 use crate::{data::Covariates, simulator::*};
 use diffsol::{NalgebraContext, Vector};
 
-use super::one_compartment_models::{one_compartment, one_compartment_with_absorption};
+use super::one_compartment_models::{
+    legacy_absorption, one_compartment, one_compartment_with_absorption,
+};
 use super::wrap_pmetrics_analytical;
 
 /// Analytical solution for one compartment model parameterized by clearance.
@@ -40,6 +42,9 @@ pub fn one_compartment_cl_with_absorption(x: &V, p: &V, t: T, rateiv: &V, cov: &
     let cl = p[1];
     let v = p[2];
     let ke = cl / v;
+    if !(v > 0.0 && v.is_finite() && cl >= 0.0 && cl.is_finite()) {
+        return legacy_absorption(x, ka, ke, t, rateiv[0]);
+    }
     let p_ke = V::from_vec(vec![ka, ke], NalgebraContext::new());
     one_compartment_with_absorption(x, &p_ke, t, rateiv, cov)
 }
