@@ -542,3 +542,86 @@ fn pmetrics_wrappers_match_native_helpers() {
         vec![2.0],
     );
 }
+
+#[test]
+fn infusion_window_preserves_closed_observations_and_right_hand_segment_rates() {
+    let dose = |time, duration, amount| InfusionDose {
+        time,
+        duration,
+        amount,
+        input: 0,
+    };
+    let a = dose(0.0, 2.0, 6.0);
+    let b = dose(0.5, 0.5, 4.0);
+    let c = dose(1.0, 2.0, 10.0);
+    for doses in [[a, b, c], [c, a, b]] {
+        let mut window = InfusionWindow::new(&doses);
+        let mut rates = V::zeros(1, NalgebraContext::new());
+        for (t, observed, segment, next) in [
+            (0.0, 3.0, 3.0, 0.5),
+            (0.5, 11.0, 11.0, 1.0),
+            (1.0, 16.0, 8.0, 2.0),
+            (2.0, 8.0, 5.0, 3.0),
+            (3.0, 5.0, 0.0, 5.0),
+            (4.0, 0.0, 0.0, 5.0),
+        ] {
+            let current = window.at(t);
+            fill_active_rates(current, t, &mut rates);
+            assert_eq!(rates[0], observed);
+            fill_segment_rates(current, t, next, &mut rates);
+            assert_eq!(rates[0], segment);
+        }
+    }
+}
+
+#[test]
+fn first_infusion_window_query_can_be_late_in_the_occasion() {
+    let doses: Vec<_> = (0..100)
+        .map(|i| InfusionDose {
+            time: i as f64,
+            duration: 1.0,
+            amount: 1.0,
+            input: 0,
+        })
+        .collect();
+    let mut window = InfusionWindow::new(&doses);
+    let at_tie = window.at(98.0);
+    assert_eq!(at_tie.len(), 2);
+    assert_eq!((at_tie[0].time, at_tie[1].time), (97.0, 98.0));
+    assert_eq!(window.at(99.5).len(), 1);
+    assert!(window.at(100.0_f64.next_up()).is_empty());
+}
+
+#[test]
+fn infusion_window_respects_ends_inside_a_gap_and_same_time_starts() {
+    let model = Analytical::new(
+        |x, _, dt, rates, _| {
+            let mut y = x.clone();
+            y[0] += rates[0] * dt;
+            y
+        },
+        |_, _, _| {},
+        |_, _, _| HashMap::new(),
+        |_, _, _| HashMap::new(),
+        |_, _, _, _| {},
+        |x, _, _, _, y| y[0] = x[0],
+    )
+    .with_nstates(1)
+    .with_ndrugs(1)
+    .with_nout(1)
+    .disable_cache();
+
+    let mut subject = Subject::builder("overlap")
+        .infusion(0.0, 8.0, 0, 2.0)
+        .infusion(0.5, 3.0, 0, 0.75)
+        .observation(1.0, 0.0, 0)
+        .observation(2.0, 0.0, 0)
+        .infusion(2.0, 5.0, 0, 1.0)
+        .observation(4.0, 0.0, 0)
+        .build();
+    for _ in 0..2 {
+        let predictions = model.predict(&subject, &[1.0]).unwrap();
+        assert_eq!(predictions.flat_predictions(), vec![6.0, 11.0, 16.0]);
+        subject.occasions_mut()[0].events_mut().reverse();
+    }
+}
