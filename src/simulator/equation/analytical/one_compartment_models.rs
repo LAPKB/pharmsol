@@ -22,23 +22,103 @@ pub fn pm_one_compartment(x: &V, p: &V, t: T, rateiv: &V, cov: &Covariates) -> V
     wrap_pmetrics_analytical(x, p, t, rateiv, cov, one_compartment)
 }
 
+// Return exp(-rate*t) and the integral of input * exp(-rate*s) over [0,t].
+fn decay_and_input(input: f64, rate: f64, t: f64) -> (f64, f64) {
+    let z = -rate * t;
+    // Includes zero rate. For a subnormal product the relative correction
+    // to input * t is below machine precision.
+    if z.abs() < f64::MIN_POSITIVE {
+        return (1.0, input * t);
+    }
+    // Compute the smaller of exp(z) and 1-exp(z) directly. Only subtract
+    // from one when the result is at least one half.
+    let (decay, loss) = if z > -std::f64::consts::LN_2 {
+        let loss = -z.exp_m1();
+        (1.0 - loss, loss)
+    } else {
+        let decay = z.exp();
+        (decay, 1.0 - decay)
+    };
+    let steady = input / rate;
+    let amount = if steady.is_infinite() {
+        // A finite infusion interval need not have a representable steady state.
+        input * (loss / rate)
+    } else {
+        steady * loss
+    };
+    (decay, amount)
+}
+
+// Split only subnormal decays. Multiplying the initial amount between
+// the two halves can preserve a representable result even if exp(z) is zero.
+fn decay_parts(z: f64, decay: f64) -> (f64, f64) {
+    if decay < f64::MIN_POSITIVE {
+        let half = (0.5 * z).exp();
+        (half, half)
+    } else {
+        (1.0, decay)
+    }
+}
+
+// Keep the original arithmetic for unsupported inputs. In particular, the
+// zero-rate limit must not hide a rate derived from an invalid volume.
+pub(super) fn legacy_absorption(x: &V, ka: f64, ke: f64, t: T, rate: f64) -> V {
+    let mut xout = x.clone();
+    let gut = (-ka * t).exp();
+    let central = (-ke * t).exp();
+    xout[0] = x[0] * gut;
+    xout[1] =
+        x[1] * central + rate / ke * (1.0 - central) + ((ka * x[0]) / (ka - ke)) * (central - gut);
+    xout
+}
+
 /// Analytical solution for one compartment model with first-order absorption.
+/// Includes coincident and zero rates for finite nonnegative rates and time.
 ///
 /// # Assumptions
-/// - `p` is a vector of length 2 with ke and ka in that order
+/// - `p` is a vector of length 2 with ka and ke in that order
 /// - `rateiv` is a vector of length 1 with the value of the infusion rate (only one drug)
 /// - `x` is a vector of length 2
 /// - covariates are not used
 pub fn one_compartment_with_absorption(x: &V, p: &V, t: T, rateiv: &V, _cov: &Covariates) -> V {
-    let mut xout = x.clone();
     let ka = p[0];
     let ke = p[1];
+    if !(ka >= 0.0 && ke >= 0.0 && t >= 0.0 && ka.is_finite() && ke.is_finite() && t.is_finite()) {
+        return legacy_absorption(x, ka, ke, t, rateiv[0]);
+    }
+    let mut xout = x.clone();
 
-    xout[0] = x[0] * (-ka * t).exp();
-
-    xout[1] = x[1] * (-ke * t).exp()
-        + rateiv[0] / ke * (1.0 - (-ke * t).exp())
-        + ((ka * x[0]) / (ka - ke)) * ((-ke * t).exp() - (-ka * t).exp());
+    // Split off the slower exponential. The remaining exponent is
+    // nonpositive for either rate order. At ka == ke this gives ka*t*exp(-ka*t).
+    let (low, high) = if ka < ke { (ka, ke) } else { (ke, ka) };
+    let gap = high - low;
+    let (relative, gain) = decay_and_input(ka, gap, t);
+    let (base, infused) = if rateiv[0] == 0.0 {
+        ((-low * t).exp(), 0.0)
+    } else {
+        let (decay, amount) = decay_and_input(rateiv[0], ke, t);
+        (if ka < ke { (-ka * t).exp() } else { decay }, amount)
+    };
+    let slow = decay_parts(-low * t, base);
+    let (scale, slow_decay) = slow;
+    let fast = decay_parts(-high * t, base * relative);
+    let (gut, central) = if ka < ke { (slow, fast) } else { (fast, slow) };
+    let fraction = gain * slow_decay;
+    let absorbed = if fraction.is_normal() || ka == 0.0 {
+        x[0] * scale * fraction
+    } else {
+        // At extreme scales the fraction can overflow or underflow before
+        // it is multiplied by the dose. Scale the input first when possible.
+        let amount = x[0] * scale;
+        let input = amount * ka;
+        if input.is_normal() {
+            decay_and_input(input, gap, t).1 * slow_decay
+        } else {
+            decay_and_input(amount, gap, t).1 * ka * slow_decay
+        }
+    };
+    xout[0] = x[0] * gut.0 * gut.1;
+    xout[1] = x[1] * central.0 * central.1 + infused + absorbed;
 
     xout
 }
